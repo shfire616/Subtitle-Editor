@@ -63,16 +63,18 @@ class TimelineView(QGraphicsView):
         pen = QPen(QColor("#4a90e2"))
         pen.setWidth(1)
         
-        # To make it performant, we use a single Path or many lines
-        # Drawing 40k lines is fast in QGraphicsScene
+        # Shift waveform down to Y=50 (center) to leave space above for subtitles
+        wave_center_y = 50 
+        
         x = 0
         for min_val, max_val in data:
-            y_top = (max_val / 32768) * 80
-            y_bottom = (min_val / 32768) * 80
+            # Normalize height to fit in +/- 40
+            y_top = wave_center_y + (max_val / 32768) * 40
+            y_bottom = wave_center_y + (min_val / 32768) * 40
             self.scene.addLine(x, y_bottom, x, y_top, pen)
             x += 1
             
-        self.scene.setSceneRect(0, -100, x, 200)
+        self.scene.setSceneRect(0, -100, x, 200) # Scene height 200 (-100 to 100)
         self.zoom_level = 1.0
         self.resetTransform()
 
@@ -329,6 +331,50 @@ class TimelineView(QGraphicsView):
             painter.restore()
             
             curr_time += step
+
+        # --- Mini Map (Global Timeline) at Bottom (Fixed Overlay) ---
+        if self.duration_seconds > 0:
+            painter.save()
+            painter.resetTransform() # Switch to Viewport coordinates
+            
+            # Viewport dimensions
+            vp_rect = self.viewport().rect()
+            w = vp_rect.width()
+            h = vp_rect.height()
+            
+            minimap_height = 10
+            minimap_y = h - minimap_height
+            
+            # Draw Background (Total Duration)
+            painter.fillRect(0, minimap_y, w, minimap_height, QColor(20, 20, 20))
+            
+            # Draw Visible Range Highlight
+            # We need to know what time range is currently visible
+            scene_rect_visible = self.mapToScene(vp_rect).boundingRect()
+            vis_start_x = scene_rect_visible.left()
+            vis_width_x = scene_rect_visible.width()
+            
+            total_width_scene = self.scene.width() # Approx len(data)
+            # Better: total width = duration * pixels_per_sec
+            # But pixels_per_sec varies? No, pixels_per_sec is data resolution.
+            # Total Scene Width = len(waveform_data) * 1 (since we draw 1 unit per point)
+            total_scene_width = len(self.waveform_data) if self.waveform_data is not None else 1
+            
+            if total_scene_width > 0:
+                # Map scene range to minimap range (0 to w)
+                map_start = (vis_start_x / total_scene_width) * w
+                map_width = (vis_width_x / total_scene_width) * w
+                
+                painter.fillRect(int(map_start), minimap_y, int(map_width), minimap_height, QColor(60, 60, 60))
+                
+                # Draw Playhead
+                playhead_x = self.playhead.line().x1()
+                map_playhead = (playhead_x / total_scene_width) * w
+                
+                painter.setPen(QPen(QColor("red"), 2))
+                painter.drawLine(int(map_playhead), minimap_y, int(map_playhead), h)
+            
+            painter.restore()
 
     def _handle_scrub(self, pos):
         scene_pos = self.mapToScene(pos)

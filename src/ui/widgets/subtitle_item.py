@@ -20,7 +20,7 @@ class SubtitleItem(QGraphicsRectItem):
         self.text_item = QGraphicsTextItem(subtitle.text, self)
         self.text_item.setDefaultTextColor(Qt.GlobalColor.white)
         font = self.text_item.font()
-        font.setPointSize(14) # Increased font size
+        font.setPointSize(19) # 80% of 24 approx
         font.setBold(True)
         self.text_item.setFont(font)
         
@@ -35,9 +35,26 @@ class SubtitleItem(QGraphicsRectItem):
         self.refresh()
 
     def update_text_scale(self, view_scale_x):
-        """Counteract view zoom on text"""
-        if view_scale_x > 0:
-            self.text_item.setTransform(QTransform().scale(1.0 / view_scale_x, 1.0))
+        """Counteract view zoom on text and handle elision"""
+        if view_scale_x <= 0: return
+            
+        # 1. Anti-scale transform
+        self.text_item.setTransform(QTransform().scale(1.0 / view_scale_x, 1.0))
+        
+        # 2. Dynamic Elision
+        # Calculate width in screen pixels available for text
+        # rect().width() is in scene units. view_scale_x converts scene units to pixels (roughly).
+        screen_width = self.rect().width() * view_scale_x
+        
+        # Padding allowance (e.g. 10px padding total)
+        available_width = max(0, screen_width - 10)
+        
+        font = self.text_item.font()
+        fm = QFontMetrics(font)
+        
+        # Elide text
+        elided = fm.elidedText(self.subtitle.text, Qt.TextElideMode.ElideRight, int(available_width))
+        self.text_item.setPlainText(elided)
 
     def set_split_mode(self, enabled):
         self.split_mode = enabled
@@ -53,12 +70,17 @@ class SubtitleItem(QGraphicsRectItem):
         x = self.subtitle.start_time * self.x_scale_factor
         width = (self.subtitle.end_time - self.subtitle.start_time) * self.x_scale_factor
         self.prepareGeometryChange()
-        self.setRect(0, 0, width, 60)
-        self.setPos(x, 10)
-        # We need plain text for width calculation, but HTML for display?
-        # For precision, let's keep it simple: plain text display or very simple HTML
+        
+        # Position in the "Subtitle Track" area
+        # Height reduced to 45
+        self.setRect(0, 0, width, 45)
+        self.setPos(x, -45) # Just above the waveform (which starts at 0 or slightly below)
+        
+        # We need plain text for width calculation
         self.text_item.setPlainText(self.subtitle.text) 
-        self.text_item.setPos(2, 2)
+        self.text_item.setPos(5, 5) # Padding
+        
+        # We can't easily get view scale here, so it updates on next paint/wheel event
 
     def hoverMoveEvent(self, event):
         if self.split_mode:
