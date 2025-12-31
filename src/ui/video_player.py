@@ -35,11 +35,12 @@ class VideoPlayer(QWidget):
         self.subtitle_label.setStyleSheet("""
             QLabel {
                 color: white;
-                background-color: rgba(0, 0, 0, 0.4);
+                background-color: rgba(0, 0, 0, 0.6);
                 border-radius: 4px;
                 padding: 4px 10px;
             }
         """)
+        self.subtitle_label.setWordWrap(True)
         font = QFont("Arial", 24, QFont.Weight.Bold)
         self.subtitle_label.setFont(font)
         self._base_font_family = font.family()
@@ -194,18 +195,33 @@ class VideoPlayer(QWidget):
         self.subtitle_label.setFont(font)
 
         fm = self.subtitle_label.fontMetrics()
-        padding_y = 4
-        label_w = rect.width()
         
-        # Calculate height based on actual text content (handling newlines)
+        # Internal Padding (must match stylesheet: padding: 4px 10px;)
+        pad_in_x = 20
+        pad_in_y = 8
+        
+        # Side Margin (white space from video edge)
+        margin_x = 40
+        
+        # Max width available for text content
+        max_text_width = max(10, rect.width() - (margin_x * 2) - pad_in_x)
+        
         text = self.subtitle_label.text()
-        # use a large height constraint to measure required space
-        bounds = fm.boundingRect(QRect(0, 0, label_w, 10000), Qt.AlignmentFlag.AlignCenter, text)
-        label_h = bounds.height() + padding_y * 2
+        
+        # Calculate bounding rect for text given constraints
+        # Use simple WordWrap measurement to get tightest bounding box
+        bounds = fm.boundingRect(QRect(0, 0, max_text_width, 0), 
+                                 Qt.TextFlag.TextWordWrap, text)
+        
+        # Final Box Dimensions
+        final_w = bounds.width() + pad_in_x
+        final_h = bounds.height() + pad_in_y
+        
+        # Center Horizontally
+        center_x = rect.x() + (rect.width() // 2)
+        x = frame_geo.x() + center_x - (final_w // 2)
+        y = frame_geo.y() + rect.y() + rect.height() - final_h - 30
 
-        x = frame_geo.x() + rect.x()
-        y = frame_geo.y() + rect.y() + rect.height() - label_h - 30
-
-        self.subtitle_label.setFixedSize(label_w, label_h)
-        self.subtitle_label.setGeometry(x, y, label_w, label_h)
+        self.subtitle_label.setFixedSize(final_w, final_h)
+        self.subtitle_label.setGeometry(x, y, final_w, final_h)
         self.subtitle_label.raise_()

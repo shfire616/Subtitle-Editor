@@ -10,17 +10,23 @@ except Exception as e:
 
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
                              QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, 
-                             QLabel, QFileDialog, QMessageBox, QMenu)
+                             QLabel, QFileDialog, QMessageBox, QMenu, QInputDialog)
 from PyQt6.QtGui import QKeySequence, QShortcut, QAction
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, QSettings
 
 from ui.video_player import VideoPlayer
 from ui.timeline_view import TimelineView
+from ui.subtitle_list import SubtitleListWidget
 from ui.widgets.subtitle_item import SubtitleItem  # Import needed for isinstance check
 from ui.widgets.split_dialog import SplitDialog
+from ui.find_replace_dialog import FindReplaceDialog
 from core.workers import AudioExtractionWorker
 from core.subtitle_parser import SubtitleParser, Subtitle
 from core.history_manager import HistoryManager
+from utils.text_formatter import auto_format_text
+
+VERSION = "1.0.0"
+COPYRIGHT = "Copyright © 2025 William Tam"
 
 class NoDragSplitterHandle(QSplitterHandle):
     """Splitter handle that ignores drag events (locks layout proportions)."""
@@ -40,7 +46,8 @@ class NoDragSplitter(QSplitter):
     """Splitter that cannot be dragged by the user."""
     def __init__(self, orientation, parent=None):
         super().__init__(orientation, parent)
-        self.setHandleWidth(1)
+        self.setHandleWidth(0)
+        self.setStyleSheet("QSplitter::handle { background: none; border: none; }")
 
     def createHandle(self):
         return NoDragSplitterHandle(self.orientation(), self)
@@ -51,6 +58,13 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Sub Editor")
         self.setGeometry(100, 100, 1200, 800)
         
+        # Settings / Persistence (Initialize early)
+        self.settings = QSettings("SubEditor", "Configs")
+        self.merge_with_space = self.settings.value("merge_with_space", True, type=bool)
+        
+        # Max Chars Limit
+        self.max_chars_limit = int(self.settings.value("max_chars_limit", 20))
+
         # Data & State
         self.subtitles = [] 
         self.history = HistoryManager()
@@ -59,6 +73,10 @@ class MainWindow(QMainWindow):
         self.current_file_path = None
         self.is_dirty = False
         
+        # Find & Replace State
+        self.find_dialog = None
+        self.last_find_index = -1
+
         # Auto-Save Timer
         self.autosave_timer = QTimer(self)
         self.autosave_timer.interval = 60000 # 60 seconds
@@ -70,11 +88,24 @@ class MainWindow(QMainWindow):
         # Central Widget & Layout
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
-        main_layout = QVBoxLayout(central_widget)
+        # Main Layout (Horizontal)
+        main_layout = QHBoxLayout(central_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
         
-        # Splitter (locked)
-        splitter = NoDragSplitter(Qt.Orientation.Vertical)
-        main_layout.addWidget(splitter)
+        # Main Horizontal Splitter (Editor Area | List View)
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        main_layout.addWidget(self.main_splitter)
+        
+        # --- LEFT PANEL: Video + Timeline ---
+        left_panel = QWidget()
+        left_layout = QVBoxLayout(left_panel)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(0)
+        
+        # Vertical Splitter (Video | Timeline) - Locked
+        self.v_splitter = NoDragSplitter(Qt.Orientation.Vertical)
+        left_layout.addWidget(self.v_splitter)
         
         # 1. Top Area (Video + Controls)
         top_container = QWidget()
@@ -105,18 +136,37 @@ class MainWindow(QMainWindow):
         self.combo_speed.addItems(self.speed_options)
         self.combo_speed.currentTextChanged.connect(self.change_speed)
         
+        # Toggle List View Button
+        self.btn_toggle_list = QPushButton("<<<")
+        self.btn_toggle_list.setFixedWidth(40)
+        self.btn_toggle_list.setToolTip("Toggle List View")
+        self.btn_toggle_list.clicked.connect(self.toggle_list_view)
+
         controls_layout.addWidget(self.btn_play)
         controls_layout.addStretch()
+        
+        # Auto-Format Button
+        self.btn_auto_format = QPushButton("Auto-Format")
+        self.btn_auto_format.setToolTip("Smart Format: Remove spaces between CJK and Alphanumeric")
+        self.btn_auto_format.clicked.connect(self.perform_auto_format)
+        controls_layout.addWidget(self.btn_auto_format)
+        
+        # Find & Replace Button
+        self.btn_find_replace = QPushButton("Find & Replace")
+        self.btn_find_replace.clicked.connect(self.show_find_replace)
+        controls_layout.addWidget(self.btn_find_replace)
+        
         controls_layout.addWidget(self.lbl_speed)
         controls_layout.addWidget(self.combo_speed)
+        controls_layout.addWidget(self.btn_toggle_list)
         
         top_layout.addLayout(controls_layout)
-        splitter.addWidget(top_container)
+        self.v_splitter.addWidget(top_container)
         
         # 2. Bottom: Timeline Area
         timeline_container = QWidget()
         timeline_layout = QVBoxLayout(timeline_container)
-        timeline_layout.setContentsMargins(0, 0, 0, 0)
+        timeline_layout.setContentsMargins(10, 0, 10, 0)
         timeline_layout.setSpacing(0)
         
         # Timeline View
@@ -130,12 +180,29 @@ class MainWindow(QMainWindow):
         self.timeline.subtitle_split_request.connect(self.perform_split)
         
         timeline_layout.addWidget(self.timeline)
-        splitter.addWidget(timeline_container)
+        self.v_splitter.addWidget(timeline_container)
         
-        # Fixed proportions (Video : Timeline = 4 : 1) and locked handle
-        splitter.setStretchFactor(0, 4)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([800, 250])
+        # Fixed proportions (Video : Timeline = 4 : 1)
+        self.v_splitter.setStretchFactor(0, 4)
+        self.v_splitter.setStretchFactor(1, 1)
+        self.v_splitter.setSizes([800, 250])
+        
+        self.main_splitter.addWidget(left_panel)
+
+        # --- RIGHT PANEL: List View ---
+        self.list_view = SubtitleListWidget()
+        self.list_view.set_max_chars_limit(self.max_chars_limit)
+        self.list_view.jump_to_time.connect(self.player.seek)
+        self.list_view.selection_changed_from_list.connect(self.on_list_selection)
+        self.list_view.text_edited.connect(self.on_list_text_edited)
+        self.list_view.time_edited.connect(self.on_list_time_edited)
+        
+        self.main_splitter.addWidget(self.list_view)
+        
+        # Main Splitter Ratios (3 : 1)
+        self.main_splitter.setStretchFactor(0, 3)
+        self.main_splitter.setStretchFactor(1, 1)
+        self.main_splitter.setSizes([900, 300]) # Initial sizes hint
         
         # Shortcuts
         self.shortcut_undo = QShortcut(QKeySequence.StandardKey.Undo, self)
@@ -210,9 +277,128 @@ class MainWindow(QMainWindow):
         self.shortcut_add_blank.setContext(Qt.ShortcutContext.ApplicationShortcut)
         self.shortcut_add_blank.activated.connect(self.add_blank_subtitle)
         
+        # Find & Replace Shortcut (Ctrl+F / Cmd+F)
+        find_sequences = ["Ctrl+F", "Meta+F"]
+        self.shortcuts_find = []
+        for seq in find_sequences:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            sc.activated.connect(self.show_find_replace)
+            self.shortcuts_find.append(sc)
+
+        # Toggle List View Shortcut (Key 'T')
+        self.shortcut_toggle_list = QShortcut(QKeySequence("T"), self)
+        self.shortcut_toggle_list.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.shortcut_toggle_list.activated.connect(self.toggle_list_view)
+
         # Support Drag and Drop
         self.setAcceptDrops(True)
         self.worker = None
+        
+        # Restore UI State (Window size, etc.)
+        self.restore_ui_state()
+
+    def restore_ui_state(self):
+        """Restore window geometry and layout state."""
+        # Window Geometry
+        geometry = self.settings.value("window_geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+        
+        # Main Splitter (Editor | List)
+        state = self.settings.value("main_splitter_state")
+        if state:
+            self.main_splitter.restoreState(state)
+
+        # Vertical Splitter (Video | Timeline)
+        v_state = self.settings.value("v_splitter_state")
+        if v_state:
+            self.v_splitter.restoreState(v_state)
+
+        # List View Columns
+        header_state = self.settings.value("list_header_state")
+        if header_state:
+            self.list_view.horizontalHeader().restoreState(header_state)
+
+        # Restore List View Visibility
+        list_visible = self.settings.value("list_view_visible", True, type=bool)
+        self.list_view.setVisible(list_visible)
+
+        # Sync Toggle Button Text
+        if not list_visible:
+            self.btn_toggle_list.setText(">>>")
+        else:
+            self.btn_toggle_list.setText("<<<")
+
+    def closeEvent(self, event):
+        """Save UI state on exit."""
+        self.settings.setValue("window_geometry", self.saveGeometry())
+        self.settings.setValue("main_splitter_state", self.main_splitter.saveState())
+        self.settings.setValue("v_splitter_state", self.v_splitter.saveState())
+        self.settings.setValue("list_header_state", self.list_view.horizontalHeader().saveState())
+        self.settings.setValue("list_view_visible", self.list_view.isVisible())
+        super().closeEvent(event)
+
+    def on_list_selection(self, index):
+        """Syncs selection from List View -> Timeline."""
+        if 0 <= index < len(self.subtitles):
+            target_sub = self.subtitles[index]
+            # Find corresponding item in scene
+            for item in self.timeline.scene.items():
+                if isinstance(item, SubtitleItem) and item.subtitle == target_sub:
+                    self.timeline.scene.blockSignals(True) # Prevent feedback loop
+                    self.timeline.scene.clearSelection()
+                    item.setSelected(True)
+                    self.timeline.scene.blockSignals(False)
+                    # Also update edit field manually since we blocked signals
+                    self.selected_sub_item = item
+                    self.edit_field.blockSignals(True)
+                    self.edit_field.setText(target_sub.text)
+                    self.edit_field.blockSignals(False)
+                    break
+
+    def on_list_time_edited(self, index, type_str, new_seconds):
+        """Handle start/end time editing from List View."""
+        if 0 <= index < len(self.subtitles):
+            sub = self.subtitles[index]
+            changed = False
+            
+            if type_str == "start":
+                # Ensure start is before end
+                if new_seconds < sub.end_time: 
+                    sub.start_time = new_seconds
+                    changed = True
+            elif type_str == "end":
+                # Ensure end is after start
+                if new_seconds > sub.start_time:
+                    sub.end_time = new_seconds
+                    changed = True
+            
+            if changed:
+                # Re-sort and re-index in case order changed
+                self.subtitles.sort(key=lambda s: s.start_time)
+                for i, s in enumerate(self.subtitles, 1):
+                    s.index = i
+                
+                # Full refresh of timeline and list
+                self.timeline.set_subtitles(self.subtitles)
+                self.commit_history()
+
+    def on_list_text_edited(self, index, new_text):
+        """Handle text editing directly in the List View table."""
+        if 0 <= index < len(self.subtitles):
+            sub = self.subtitles[index]
+            if sub.text != new_text:
+                sub.text = new_text
+                # Update length in list view (color check)
+                self.list_view.update_len_display(index, len(new_text))
+                
+                self.timeline.update_items_scale() # Refresh visual text on timeline
+                self.commit_history()
+                
+                # Sync back to Edit Field if selected
+                if self.selected_sub_item and self.selected_sub_item.subtitle == sub:
+                     self.edit_field.setText(new_text)
 
     def on_selection_changed(self):
         selected = self.timeline.scene.selectedItems()
@@ -221,6 +407,13 @@ class MainWindow(QMainWindow):
             self.edit_field.blockSignals(True)
             self.edit_field.setText(self.selected_sub_item.subtitle.text)
             self.edit_field.blockSignals(False)
+            
+            # Sync to List View
+            try:
+                idx = self.subtitles.index(self.selected_sub_item.subtitle)
+                self.list_view.select_row_by_index(idx)
+            except ValueError:
+                pass
         else:
             self.selected_sub_item = None
             self.edit_field.clear()
@@ -229,10 +422,166 @@ class MainWindow(QMainWindow):
         if self.selected_sub_item:
             self.selected_sub_item.subtitle.text = text
             self.selected_sub_item.refresh()
+            
+            # Sync to List View (Find row by index)
+            # This assumes list view is in sync with self.subtitles list order
+            if 0 <= self.selected_sub_item.subtitle.index - 1 < self.list_view.rowCount():
+                 # subtitle.index is 1-based usually, need to be careful
+                 # Actually, better to use list index
+                 try:
+                     idx = self.subtitles.index(self.selected_sub_item.subtitle)
+                     item = self.list_view.item(idx, 3) # Column 3 is Text
+                     if item:
+                         item.setText(text.replace('\n', ' '))
+                         # Update length column as well (and check color limit)
+                         self.list_view.update_len_display(idx, len(text))
+                 except ValueError:
+                     pass
+
             if self.player.player:
                  current_time = self.player.player.get_time() / 1000.0
                  self.update_preview_subtitle(current_time)
-                 
+
+    def show_find_replace(self):
+        if not self.find_dialog:
+            self.find_dialog = FindReplaceDialog(self)
+            self.find_dialog.find_next.connect(self.perform_find_next)
+            self.find_dialog.replace_current.connect(self.perform_replace_current)
+            self.find_dialog.replace_all.connect(self.perform_replace_all)
+        
+        self.find_dialog.show()
+        self.find_dialog.activateWindow()
+        self.find_dialog.raise_()
+
+    def perform_find_next(self, text, case_sensitive):
+        if not self.subtitles:
+            return
+
+        start_idx = self.last_find_index + 1
+        count = len(self.subtitles)
+        
+        for i in range(count):
+            idx = (start_idx + i) % count
+            sub = self.subtitles[idx]
+            content = sub.text
+            
+            if not case_sensitive:
+                content = content.lower()
+                search_term = text.lower()
+            else:
+                search_term = text
+            
+            if search_term in content:
+                self.last_find_index = idx
+                # Select in list view (which syncs to timeline)
+                self.list_view.select_row_by_index(idx)
+                # Also ensure we jump there to see it
+                self.player.seek(sub.start_time)
+                return
+        
+        QMessageBox.information(self, "Find", f"'{text}' not found.")
+
+    def perform_replace_current(self, find_text, replace_text, case_sensitive):
+        # We need a currently selected item
+        if not self.selected_sub_item:
+            self.perform_find_next(find_text, case_sensitive)
+            return
+
+        sub = self.selected_sub_item.subtitle
+        content = sub.text
+        
+        # Check if current selection actually matches
+        check_content = content if case_sensitive else content.lower()
+        check_find = find_text if case_sensitive else find_text.lower()
+        
+        if check_find in check_content:
+            # Perform replacement
+            # Note: simple string replace might replace multiple in the same block, which is usually desired
+            if not case_sensitive:
+                # Case insensitive replace is trickier in Python standard lib
+                import re
+                pattern = re.compile(re.escape(find_text), re.IGNORECASE)
+                new_text = pattern.sub(replace_text, content)
+            else:
+                new_text = content.replace(find_text, replace_text)
+            
+            if new_text != content:
+                sub.text = new_text
+                self.selected_sub_item.refresh()
+                self.commit_history()
+                
+                # Move to next
+                self.perform_find_next(find_text, case_sensitive)
+        else:
+            # Current doesn't match, just find next
+            self.perform_find_next(find_text, case_sensitive)
+
+    def perform_replace_all(self, find_text, replace_text, case_sensitive):
+        count = 0
+        import re
+        pattern = re.compile(re.escape(find_text), re.IGNORECASE) if not case_sensitive else None
+        
+        changed = False
+        for sub in self.subtitles:
+            if not case_sensitive:
+                new_text, n = pattern.subn(replace_text, sub.text)
+            else:
+                new_text = sub.text.replace(find_text, replace_text)
+                n = sub.text.count(find_text) # Approximation for count if changed
+            
+            if sub.text != new_text:
+                sub.text = new_text
+                count += n
+                changed = True
+        
+        if changed:
+            self.timeline.set_subtitles(self.subtitles) # Refresh all visuals
+            self.commit_history()
+            QMessageBox.information(self, "Replace All", f"Replaced {count} occurrences.")
+        else:
+            QMessageBox.information(self, "Replace All", "No matches found.")
+
+    def toggle_list_view(self):
+        # 1. Handle Maximized/Fullscreen (don't resize window)
+        if self.isMaximized() or self.isFullScreen():
+            if self.list_view.isVisible():
+                self.list_view.hide()
+                self.btn_toggle_list.setText(">>>")
+            else:
+                self.list_view.show()
+                self.btn_toggle_list.setText("<<<")
+            return
+
+        # 2. Normal Mode
+        if self.list_view.isVisible():
+            # HIDING
+            width_to_save = self.list_view.width()
+            # Only save if it's a reasonable width (e.g. not 0)
+            if width_to_save > 10:
+                self.settings.setValue("last_list_view_width", width_to_save)
+            
+            self.list_view.hide()
+            self.btn_toggle_list.setText(">>>")
+            
+            # Shrink Window
+            # Ensure we don't shrink below a minimum useful width
+            new_win_width = max(400, self.width() - width_to_save)
+            self.resize(new_win_width, self.height())
+            
+        else:
+            # SHOWING
+            saved_width = int(self.settings.value("last_list_view_width", 300))
+            
+            # Expand Window
+            self.resize(self.width() + saved_width, self.height())
+            
+            self.list_view.show()
+            self.btn_toggle_list.setText("<<<")
+            
+            # Distribute space: Left keeps its effective size, Right gets saved_width
+            # We assume the new space added to window should go to the list view.
+            self.main_splitter.setSizes([self.width() - saved_width, saved_width])
+
     def change_speed(self, text):
         if text:
             try:
@@ -278,6 +627,42 @@ class MainWindow(QMainWindow):
         self.timeline.set_subtitles(self.subtitles)
         self.commit_history()
 
+    def perform_auto_format(self):
+        """Applies text formatting rules to all subtitles."""
+        if not self.subtitles:
+            return
+
+        count = 0
+        changed = False
+        
+        for sub in self.subtitles:
+            original = sub.text
+            formatted = auto_format_text(original)
+            
+            if formatted != original:
+                sub.text = formatted
+                count += 1
+                changed = True
+        
+        if changed:
+            self.timeline.set_subtitles(self.subtitles) # Refresh visuals
+            self.commit_history()
+            QMessageBox.information(self, "Auto-Format", f"Formatted {count} subtitles.")
+        else:
+            QMessageBox.information(self, "Auto-Format", "No text changes needed.")
+
+    def toggle_merge_space(self, checked):
+        self.merge_with_space = checked
+        self.settings.setValue("merge_with_space", checked)
+
+    def prompt_max_chars(self):
+        val, ok = QInputDialog.getInt(self, "Max Characters", "Set max characters per line:", 
+                                      self.max_chars_limit, 1, 1000)
+        if ok:
+            self.max_chars_limit = val
+            self.settings.setValue("max_chars_limit", val)
+            self.list_view.set_max_chars_limit(val)
+
     def perform_split(self, item, char_index):
         target_sub = item.subtitle
         if not target_sub: return
@@ -310,7 +695,10 @@ class MainWindow(QMainWindow):
         first_sub = selected_items[0].subtitle
         last_sub = selected_items[-1].subtitle
         new_end = last_sub.end_time
-        merged_text = " ".join([item.subtitle.text.strip() for item in selected_items])
+        
+        separator = " " if self.merge_with_space else ""
+        merged_text = separator.join([item.subtitle.text.strip() for item in selected_items])
+        
         first_sub.end_time = new_end
         first_sub.text = merged_text
         for item in selected_items[1:]:
@@ -340,15 +728,78 @@ class MainWindow(QMainWindow):
         else:
             super().keyPressEvent(event)
 
+    def add_recent_file(self, file_path):
+        """Adds a file to the recent files list (top of stack)."""
+        recent_files = self.settings.value("recent_files", [], type=list)
+        # Normalize path to avoid duplicates with different separators
+        file_path = os.path.abspath(file_path)
+        
+        if file_path in recent_files:
+            recent_files.remove(file_path)
+            
+        recent_files.insert(0, file_path)
+        recent_files = recent_files[:10] # Keep only last 10
+        
+        self.settings.setValue("recent_files", recent_files)
+        self.update_recent_files_menu()
+
+    def update_recent_files_menu(self):
+        """Refreshes the 'Open Recent' submenu."""
+        if not hasattr(self, 'recent_menu'):
+            return
+
+        self.recent_menu.clear()
+        recent_files = self.settings.value("recent_files", [], type=list)
+        
+        if not recent_files:
+            action = QAction("No Recent Files", self)
+            action.setEnabled(False)
+            self.recent_menu.addAction(action)
+        else:
+            for i, path in enumerate(recent_files):
+                filename = os.path.basename(path)
+                # Show number 1-10 for quick access visual
+                label = f"&{i+1}. {filename}" if i < 9 else f"{i+1}. {filename}"
+                action = QAction(label, self)
+                action.setToolTip(path)
+                # Use a closure or functools.partial to capture the path variable correctly
+                # Lambda with default arg is a common python idiom for this
+                action.triggered.connect(lambda checked, p=path: self.handle_file_open(p))
+                self.recent_menu.addAction(action)
+
+        self.recent_menu.addSeparator()
+        clear_action = QAction("Clear Menu", self)
+        clear_action.triggered.connect(lambda: (self.settings.remove("recent_files"), self.update_recent_files_menu()))
+        self.recent_menu.addAction(clear_action)
+
     def create_menu_bar(self):
         menubar = self.menuBar()
-        file_menu = menubar.addMenu("File")
+        file_menu = menubar.addMenu("Subtitle Editor")
+
+        # About
+        about_action = QAction("About Sub Editor", self)
+        about_action.setMenuRole(QAction.MenuRole.NoRole)
+        about_action.triggered.connect(self.show_about)
+        file_menu.addAction(about_action)
+
+        # Help
+        help_action = QAction("Help", self)
+        help_action.setShortcut("F1")
+        help_action.triggered.connect(self.show_help)
+        file_menu.addAction(help_action)
+
+        file_menu.addSeparator()
 
         # Open
         open_action = QAction("Open...", self)
         open_action.setShortcut("Ctrl+O")
         open_action.triggered.connect(self.open_file_dialog)
         file_menu.addAction(open_action)
+
+        # Open Recent
+        self.recent_menu = file_menu.addMenu("Open Recent")
+        # Update it initially
+        self.update_recent_files_menu()
 
         # Save
         save_action = QAction("Save", self)
@@ -374,9 +825,64 @@ class MainWindow(QMainWindow):
         export_final_action.triggered.connect(self.export_final_srt)
         file_menu.addAction(export_final_action)
 
+        # Options Menu
+        options_menu = menubar.addMenu("Options")
+        
+        self.action_merge_space = QAction("Add Space when Merging", self)
+        self.action_merge_space.setCheckable(True)
+        self.action_merge_space.setChecked(self.merge_with_space)
+        self.action_merge_space.triggered.connect(self.toggle_merge_space)
+        options_menu.addAction(self.action_merge_space)
+
+        # Max Chars Setting
+        action_max_chars = QAction("Set Max Characters per Line...", self)
+        action_max_chars.triggered.connect(self.prompt_max_chars)
+        options_menu.addAction(action_max_chars)
+
+        options_menu.addSeparator()
+
+        # Auto-Format Text
+        action_auto_format = QAction("Auto-Format Text (Remove Spaces)", self)
+        action_auto_format.triggered.connect(self.perform_auto_format)
+        options_menu.addAction(action_auto_format)
+
+    def show_about(self):
+        QMessageBox.about(self, "About Sub Editor", 
+                          f"Sub Editor v{VERSION}\n"
+                          f"{COPYRIGHT}\n"
+                          "Licensed under GPLv3\n\n"
+                          "A simple and efficient subtitle editor.\n"
+                          "Supports automatic timeline adjustments, smart merging, and format cleanup.")
+
+    def show_help(self):
+        QMessageBox.information(self, "Help - Shortcuts & Controls", 
+                                "Keyboard Shortcuts:\n"
+                                "-------------------\n"
+                                "Space: Play/Pause\n"
+                                "S: Split Subtitle (at playhead)\n"
+                                "D: Add Blank Subtitle\n"
+                                "Ctrl/Cmd + M: Merge Selected Subtitles\n"
+                                "Ctrl/Cmd + F: Find & Replace\n"
+                                "Ctrl/Cmd + Z / Y: Undo / Redo\n"
+                                "Ctrl/Cmd + = / - : Zoom In / Out\n"
+                                "Ctrl/Cmd + A: Select All Blocks\n"
+                                "Ctrl/Cmd + K: Select Blocks Before Playhead\n"
+                                "Ctrl/Cmd + L: Select Blocks After Playhead\n"
+                                "T: Toggle List View Visibility\n"
+                                "K / L: Nudge Playback Speed (-/+ 0.25x)\n"
+                                "Delete / Backspace: Delete Selected Blocks\n\n"
+                                "Mouse Interactions:\n"
+                                "------------------\n"
+                                "Timeline Left-click: Scrub playhead\n"
+                                "Timeline Right-click: Snap nearest block edge to click\n"
+                                "Timeline Ctrl/Cmd + Wheel: Zoom X-axis\n"
+                                "List Double-click Time: Edit Start/End values\n"
+                                "List Double-click Text: Edit text (Selects word)\n"
+                                "List Triple-click Text: Edit text (Selects all)")
+
     def open_file_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Open File", "", "Sub Editor Project (*.sep);;Video or Subtitles (*.mp4 *.mkv *.avi *.mov *.srt)"
+            self, "Open File", "", "Sub Editor Project (*.sep);;Media Files (*.mp4 *.mkv *.avi *.mov *.mp3 *.wav *.srt)"
         )
         if file_path:
             self.handle_file_open(file_path)
@@ -389,10 +895,12 @@ class MainWindow(QMainWindow):
             try:
                 vid_path, subs = SubtitleParser.load_project(file_path)
                 self.current_file_path = file_path
+                self.add_recent_file(file_path)
                 
                 # 1. Restore Subtitles
                 self.subtitles = subs
                 self.timeline.set_subtitles(self.subtitles)
+                self.list_view.populate(self.subtitles) # Refresh List View
                 self.history.set_initial_state(self.subtitles)
                 
                 # 2. Restore Video (if exists and valid)
@@ -412,7 +920,7 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Could not load project:\n{e}")
                 
-        elif ext in ['.mp4', '.mkv', '.avi', '.mov']:
+        elif ext in ['.mp4', '.mkv', '.avi', '.mov', '.mp3', '.wav']:
             self.video_path = file_path # Store for export logic
             self.player.load_video(file_path)
             self.worker = AudioExtractionWorker(file_path)
@@ -468,6 +976,7 @@ class MainWindow(QMainWindow):
             SubtitleParser.save_project(file_path, vid_path, self.subtitles)
             
             self.current_file_path = file_path
+            self.add_recent_file(file_path)
             self.is_dirty = False
             self.setWindowTitle(f"Sub Editor - {os.path.basename(file_path)}")
             # print(f"Project saved to {file_path}")
@@ -591,6 +1100,7 @@ class MainWindow(QMainWindow):
         subs = SubtitleParser.parse_srt(srt_path)
         self.subtitles = subs
         self.timeline.set_subtitles(self.subtitles)
+        self.list_view.populate(self.subtitles) # Refresh List View
         self.history.set_initial_state(self.subtitles)
         
         if is_import:
@@ -606,6 +1116,7 @@ class MainWindow(QMainWindow):
 
     def commit_history(self):
         self.history.commit(self.subtitles)
+        self.list_view.populate(self.subtitles) # Refresh List View
         self.is_dirty = True
         self.setWindowTitle(f"Sub Editor - {os.path.basename(self.current_file_path) if self.current_file_path else 'Untitled'} *")
         
@@ -620,6 +1131,7 @@ class MainWindow(QMainWindow):
         if state is not None:
             self.subtitles = state
             self.timeline.set_subtitles(self.subtitles)
+            self.list_view.populate(self.subtitles) # Refresh List View
             # Refresh overlay
             if self.player.player:
                 current_time = self.player.player.get_time() / 1000.0
@@ -631,6 +1143,7 @@ class MainWindow(QMainWindow):
         if state is not None:
             self.subtitles = state
             self.timeline.set_subtitles(self.subtitles)
+            self.list_view.populate(self.subtitles) # Refresh List View
             # Refresh overlay
             if self.player.player:
                 current_time = self.player.player.get_time() / 1000.0
@@ -697,6 +1210,8 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("Sub Editor")
+    app.setApplicationDisplayName("Sub Editor")
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

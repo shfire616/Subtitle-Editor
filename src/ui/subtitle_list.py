@@ -1,0 +1,229 @@
+from PyQt6.QtWidgets import (QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, 
+                             QStyledItemDelegate, QLineEdit, QApplication)
+from PyQt6.QtGui import QCursor, QColor, QBrush
+from PyQt6.QtCore import Qt, pyqtSignal, QEvent
+from core.subtitle_parser import SubtitleParser
+import time
+
+class SmartLineEdit(QLineEdit):
+    """
+    QLineEdit that handles 'Triple Click' behavior when opened via Double Click.
+    If a click arrives very shortly after creation, it assumes it's the 3rd click
+    of a triple-click sequence and Selects All.
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.entry_time = time.time()
+        
+    def mousePressEvent(self, event):
+        # Check if this click is part of a rapid sequence starting before we existed
+        delta = time.time() - self.entry_time
+        dbl_click_interval = QApplication.doubleClickInterval() / 1000.0
+        
+        # If click happens immediately after open (within double click window),
+        # treat it as the "3rd click" -> Select All.
+        if delta < dbl_click_interval:
+            self.selectAll()
+        else:
+            super().mousePressEvent(event)
+
+class SubtitleDelegate(QStyledItemDelegate):
+    def createEditor(self, parent, option, index):
+        editor = SmartLineEdit(parent)
+        return editor
+
+    def setEditorData(self, editor, index):
+        text = index.model().data(index, Qt.ItemDataRole.DisplayRole)
+        editor.setText(text)
+        
+        # Smart selection logic
+        # 1. Get Mouse Position
+        pos = editor.mapFromGlobal(QCursor.pos())
+        
+        # 2. Find character index under mouse
+        cursor_idx = editor.cursorPositionAt(pos)
+        
+        if cursor_idx != -1:
+            # 3. Find word boundaries
+            # Simple approach: scan left and right for whitespace
+            start = cursor_idx
+            end = cursor_idx
+            
+            # Scan left
+            while start > 0 and not text[start-1].isspace():
+                start -= 1
+            
+            # Scan right
+            while end < len(text) and not text[end].isspace():
+                end += 1
+            
+            # Check if selection is primarily ASCII (English-ish)
+            word = text[start:end]
+            if word and any(c.isascii() and c.isalnum() for c in word):
+                 editor.setSelection(start, end - start)
+            else:
+                 # Fallback: Default behavior (Select All) or just cursor
+                 # User complained about "Select All", so maybe just set cursor?
+                 # "但就變左全句... select左" -> They dislike auto select all.
+                 # So let's just place cursor if not English word.
+                 editor.setCursorPosition(cursor_idx)
+        else:
+            editor.selectAll()
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(option.rect)
+
+class SubtitleListWidget(QTableWidget):
+    """
+    A sidebar table view displaying subtitle details.
+    Columns: #, Start, End, Text, Len
+    """
+    jump_to_time = pyqtSignal(float)      # Request seek
+    selection_changed_from_list = pyqtSignal(int) # Emits subtitle index (0-based)
+    text_edited = pyqtSignal(int, str)    # Emits (index, new_text)
+    time_edited = pyqtSignal(int, str, float) # Emits (index, "start"|"end", new_seconds)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setColumnCount(5)
+        self.setHorizontalHeaderLabels(["#", "Start", "End", "Text", "Len"])
+        
+        # UI Styling
+        self.verticalHeader().setVisible(False) # Hide row numbers
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
+        
+        # Column Resizing
+        header = self.horizontalHeader()
+        
+        # Allow user to resize columns (Interactive)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        
+        # Set default widths
+        self.setColumnWidth(0, 40)  # ID
+        self.setColumnWidth(1, 80)  # Start
+        self.setColumnWidth(2, 80)  # End
+        self.setColumnWidth(3, 300) # Text
+        self.setColumnWidth(4, 50)  # Len
+        
+        # Hide Index column as requested
+        self.hideColumn(0)
+        
+        # Set Custom Delegate for Text Column
+        self.setItemDelegateForColumn(3, SubtitleDelegate(self))
+        
+        self.itemSelectionChanged.connect(self.on_selection_changed)
+        self.itemChanged.connect(self.on_item_changed)
+        
+        self._is_updating = False
+        self.max_chars_limit = 20
+
+    def set_max_chars_limit(self, limit):
+        self.max_chars_limit = limit
+        # Refresh all rows
+        self._is_updating = True # Avoid signals
+        for row in range(self.rowCount()):
+            item_len = self.item(row, 4)
+            if item_len:
+                try:
+                    length = int(item_len.text())
+                    self._apply_len_color(item_len, length)
+                except ValueError:
+                    pass
+        self._is_updating = False
+
+    def update_len_display(self, row, length):
+        """Updates the length column text and color for a specific row."""
+        item_len = self.item(row, 4)
+        if item_len:
+            item_len.setText(str(length))
+            self._apply_len_color(item_len, length)
+
+    def _apply_len_color(self, item, length):
+        if length > self.max_chars_limit:
+            item.setForeground(QBrush(QColor("red")))
+        else:
+            # Clear color (restore default)
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
+
+    def populate(self, subtitles):
+        """Refreshes the table with the given list of Subtitle objects."""
+        self._is_updating = True
+        self.setRowCount(0)
+        self.setRowCount(len(subtitles))
+        
+        for row, sub in enumerate(subtitles):
+            # ID
+            item_id = QTableWidgetItem(str(sub.index))
+            item_id.setFlags(item_id.flags() ^ Qt.ItemFlag.ItemIsEditable) # Read-only
+            item_id.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.setItem(row, 0, item_id)
+            
+            # Start
+            item_start = QTableWidgetItem(SubtitleParser.seconds_to_time(sub.start_time))
+            # item_start.setFlags(item_start.flags() ^ Qt.ItemFlag.ItemIsEditable) # Now Editable
+            self.setItem(row, 1, item_start)
+            
+            # End
+            item_end = QTableWidgetItem(SubtitleParser.seconds_to_time(sub.end_time))
+            # item_end.setFlags(item_end.flags() ^ Qt.ItemFlag.ItemIsEditable) # Now Editable
+            self.setItem(row, 2, item_end)
+            
+            # Text
+            # Replace newlines with space for single line display
+            display_text = sub.text.replace('\n', ' ')
+            item_text = QTableWidgetItem(display_text)
+            item_text.setData(Qt.ItemDataRole.UserRole, sub.text) # Store raw text
+            self.setItem(row, 3, item_text)
+            
+            # Len
+            text_len = len(sub.text)
+            item_len = QTableWidgetItem(str(text_len))
+            item_len.setFlags(item_len.flags() ^ Qt.ItemFlag.ItemIsEditable)
+            item_len.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._apply_len_color(item_len, text_len)
+            self.setItem(row, 4, item_len)
+            
+        self._is_updating = False
+
+    def on_selection_changed(self):
+        if self._is_updating: return
+        
+        rows = self.selectionModel().selectedRows()
+        if rows:
+            row_idx = rows[0].row()
+            # Get Start Time to jump
+            time_str = self.item(row_idx, 1).text()
+            seconds = SubtitleParser.time_to_seconds(time_str)
+            
+            self.jump_to_time.emit(seconds)
+            self.selection_changed_from_list.emit(row_idx)
+
+    def on_item_changed(self, item):
+        if self._is_updating: return
+        
+        row = item.row()
+        col = item.column()
+        new_text = item.text()
+
+        if col == 3: # Text
+            self.text_edited.emit(row, new_text)
+        elif col == 1: # Start
+            seconds = SubtitleParser.time_to_seconds(new_text)
+            if seconds is not None:
+                self.time_edited.emit(row, "start", seconds)
+        elif col == 2: # End
+            seconds = SubtitleParser.time_to_seconds(new_text)
+            if seconds is not None:
+                self.time_edited.emit(row, "end", seconds)
+
+    def select_row_by_index(self, index):
+        """Programmatically select a row without triggering signals loop."""
+        if 0 <= index < self.rowCount():
+            self._is_updating = True # Prevent seek loop
+            self.selectRow(index)
+            # Ensure visible
+            self.scrollToItem(self.item(index, 0))
+            self._is_updating = False

@@ -3,6 +3,7 @@ from PyQt6.QtCore import Qt, QRectF, pyqtSignal, QPointF, QPoint, QRect
 from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QTransform, QPainterPath, QFont
 from ui.widgets.subtitle_item import SubtitleItem, SplitOverlay
 from ui.widgets.time_scrollbar import TimeScrollBar
+import time
 
 class TimelineScene(QGraphicsScene):
     def __init__(self, parent=None):
@@ -22,10 +23,11 @@ class TimelineView(QGraphicsView):
         super().__init__(parent)
         self.scene = TimelineScene(self)
         self.setScene(self.scene)
+        self.setFrameShape(QFrame.Shape.NoFrame) # Remove border
         
         # UI Settings
         self.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.BoundingRectViewportUpdate)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         
         # Custom ScrollBar
@@ -48,6 +50,7 @@ class TimelineView(QGraphicsView):
         self.playhead_x = 0.0
         self.last_playhead_x = 0.0
         self._has_data_change = False  # track if an interaction mutated subtitle geometry
+        self.last_seek_time = 0 # Throttle seeking
         
         # Group to hold waveform lines for easier scaling
         self.waveform_group_item = None
@@ -156,16 +159,8 @@ class TimelineView(QGraphicsView):
         self.viewport().update()
 
     def _invalidate_playhead(self, old_x, new_x):
-        """Request a minimal repaint covering old and new playhead positions."""
-        if self.waveform_data is None or self.duration_seconds <= 0:
-            return
-        p_old = self.mapFromScene(QPointF(old_x, 0))
-        p_new = self.mapFromScene(QPointF(new_x, 0))
-        margin = 6
-        x = int(min(p_old.x(), p_new.x())) - margin
-        w = int(abs(p_new.x() - p_old.x())) + margin * 2 + 1
-        rect = QRect(x, 0, w, self.viewport().height())
-        self.viewport().update(rect)
+        """Request repaint. Full viewport update prevents ghosting artifacts."""
+        self.viewport().update()
 
     def _auto_scroll_playhead(self):
         """Center/scroll timeline so playhead stays visible in viewport."""
@@ -374,6 +369,7 @@ class TimelineView(QGraphicsView):
                         prev_block.refresh()
                     self.update_items_scale() # Update text elision
                     self.data_changed.emit()
+                    self.recompute_overlaps()
                 else:
                     clicked_block.subtitle.end_time = target_time
                     clicked_block.refresh()
@@ -383,6 +379,7 @@ class TimelineView(QGraphicsView):
                         next_block.refresh()
                     self.update_items_scale() # Update text elision
                     self.data_changed.emit()
+                    self.recompute_overlaps()
             else:
                 left_block = None
                 right_block = None
@@ -406,6 +403,7 @@ class TimelineView(QGraphicsView):
                 if changes_made:
                     self.update_items_scale() # Update text elision
                     self.data_changed.emit()
+                    self.recompute_overlaps()
             
             # Force redraw to prevent artifacts
             self.scene.update()
@@ -460,11 +458,11 @@ class TimelineView(QGraphicsView):
         ruler_height = 35
         # Draw Background
         painter.fillRect(int(rect.left()), -100, int(rect.width()), ruler_height, QColor(45, 45, 45))
-        # Draw Bottom Border
-        border_pen = QPen(QColor(80, 80, 80), 1)
-        border_pen.setCosmetic(True)
-        painter.setPen(border_pen)
-        painter.drawLine(int(rect.left()), -100 + ruler_height, int(rect.right()), -100 + ruler_height)
+        # Draw Bottom Border (Removed per user request)
+        # border_pen = QPen(QColor(80, 80, 80), 1)
+        # border_pen.setCosmetic(True)
+        # painter.setPen(border_pen)
+        # painter.drawLine(int(rect.left()), -100 + ruler_height, int(rect.right()), -100 + ruler_height)
         
         # Calculate time range visible
         scene_rect = self.mapToScene(self.viewport().rect()).boundingRect()
@@ -555,7 +553,14 @@ class TimelineView(QGraphicsView):
         scene_pos = self.mapToScene(pos)
         if self.waveform_data is not None and self.duration_seconds > 0:
             pixels_per_sec = len(self.waveform_data) / self.duration_seconds
-            time = scene_pos.x() / pixels_per_sec
-            time = max(0, min(time, self.duration_seconds))
-            self.time_seek_request.emit(time)
-            self.update_playhead(time)
+            t = scene_pos.x() / pixels_per_sec
+            t = max(0, min(t, self.duration_seconds))
+            
+            # Always update UI for responsiveness
+            self.update_playhead(t)
+            
+            # Throttle the actual video seek (heavy operation)
+            now = time.time()
+            if now - self.last_seek_time > 0.05: # Limit to ~20 seeks/sec
+                self.time_seek_request.emit(t)
+                self.last_seek_time = now
