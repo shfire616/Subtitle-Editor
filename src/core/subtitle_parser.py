@@ -1,4 +1,5 @@
 import re
+import json
 
 class Subtitle:
     def __init__(self, index, start_time, end_time, text):
@@ -6,8 +7,48 @@ class Subtitle:
         self.start_time = start_time  # in seconds (float)
         self.end_time = end_time      # in seconds (float)
         self.text = text
+    
+    def to_dict(self):
+        return {
+            "index": self.index,
+            "start_time": self.start_time,
+            "end_time": self.end_time,
+            "text": self.text
+        }
+    
+    @staticmethod
+    def from_dict(data):
+        return Subtitle(
+            index=data.get("index", 0),
+            start_time=data.get("start_time", 0.0),
+            end_time=data.get("end_time", 0.0),
+            text=data.get("text", "")
+        )
 
 class SubtitleParser:
+    @staticmethod
+    def save_project(file_path, video_path, subtitles):
+        data = {
+            "version": "1.0",
+            "video_path": video_path,
+            "subtitles": [s.to_dict() for s in subtitles]
+        }
+        with open(file_path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+
+    @staticmethod
+    def load_project(file_path):
+        """
+        Returns a tuple: (video_path, subtitles_list)
+        """
+        with open(file_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+            
+        video_path = data.get("video_path")
+        subs_data = data.get("subtitles", [])
+        subtitles = [Subtitle.from_dict(s) for s in subs_data]
+        return video_path, subtitles
+
     @staticmethod
     def parse_srt(file_path):
         """
@@ -51,3 +92,31 @@ class SubtitleParser:
         s = int(seconds % 60)
         ms = int((seconds * 1000) % 1000)
         return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+    @staticmethod
+    def to_srt(subtitles):
+        """
+        Converts a list of Subtitle objects back to SRT formatted string.
+        """
+        output = []
+        for i, sub in enumerate(subtitles, 1):
+            start_str = SubtitleParser.seconds_to_time(sub.start_time)
+            end_str = SubtitleParser.seconds_to_time(sub.end_time)
+            output.append(f"{i}")
+            output.append(f"{start_str} --> {end_str}")
+            output.append(sub.text)
+            output.append("") # Empty line after each block
+        return "\n".join(output)
+
+    @staticmethod
+    def to_txt(subtitles):
+        """
+        Exports only the text content, one block per line (or preserved newlines).
+        """
+        output = []
+        for sub in subtitles:
+            # Replace internal newlines with spaces or keep them? 
+            # Usually for script export, we just want the raw text.
+            # Let's keep the block structure.
+            output.append(sub.text)
+        return "\n".join(output)

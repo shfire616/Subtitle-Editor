@@ -35,4 +35,27 @@ brew install ffmpeg
 python src/main.py
 ```
 
+## Usage (Quick Guide)
+- Drag & drop a video file into the window. The app auto-extracts audio waveform and loads a matching `.srt` if present.
+- Edit subtitle text via the input box below the video; selections sync with timeline blocks.
+- Right-click on the timeline for Arctime-style snapping; drag edges to trim; drag blocks to move; rubber-band select with Shift + drag.
+- Split: press `S` to enter split mode (locked to playhead), then click the overlay to split at the chosen character.
+- Merge: select 2+ blocks and use Cmd/Ctrl+M to merge.
+- Delete: select block(s) and press Delete/Backspace.
+- Add blank block: press `D` to insert a short empty block at the playhead.
+- Auto-scroll: timeline keeps the playhead in view during playback.
+
+## Hotkeys
+- Play/Pause: Space
+- Undo / Redo: Cmd/Ctrl+Z / Cmd/Ctrl+Shift+Z
+- Delete selected: Delete or Backspace
+- Split mode toggle: S
+- Merge selected: Cmd/Ctrl+M
+- Add blank block: D
+- Zoom timeline in/out: Cmd/Ctrl+= and Cmd/Ctrl+-
+- Select after playhead: Cmd/Ctrl+L (excludes block under playhead)
+- Select before playhead: Cmd/Ctrl+K (excludes block under playhead)
+- Select all: Cmd/Ctrl+A
+- Playback speed down/up: K / L (clamped 1.0x–2.5x; snaps to presets)
+
 For detailed specifications and roadmap, see [SPEC.md](SPEC.md).

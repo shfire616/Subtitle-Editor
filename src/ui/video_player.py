@@ -185,13 +185,23 @@ class VideoPlayer(QWidget):
 
         # Scale font with video height so text size follows video scaling
         target_size = max(12, int(rect.height() * self._base_font_ratio))
-        font = QFont(self._base_font_family, target_size, self._base_font_weight)
+        
+        # Use setPixelSize to ensure strict scaling with video frame pixels
+        font = QFont(self._base_font_family)
+        font.setPixelSize(target_size)
+        font.setWeight(self._base_font_weight)
+        
         self.subtitle_label.setFont(font)
 
         fm = self.subtitle_label.fontMetrics()
         padding_y = 4
         label_w = rect.width()
-        label_h = fm.height() + padding_y * 2
+        
+        # Calculate height based on actual text content (handling newlines)
+        text = self.subtitle_label.text()
+        # use a large height constraint to measure required space
+        bounds = fm.boundingRect(QRect(0, 0, label_w, 10000), Qt.AlignmentFlag.AlignCenter, text)
+        label_h = bounds.height() + padding_y * 2
 
         x = frame_geo.x() + rect.x()
         y = frame_geo.y() + rect.y() + rect.height() - label_h - 30

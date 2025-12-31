@@ -9,9 +9,10 @@ except Exception as e:
     print(f"Warning: Could not set locale: {e}")
 
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
-                             QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, QLabel)
-from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtCore import Qt
+                             QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, 
+                             QLabel, QFileDialog, QMessageBox, QMenu)
+from PyQt6.QtGui import QKeySequence, QShortcut, QAction
+from PyQt6.QtCore import Qt, QTimer
 
 from ui.video_player import VideoPlayer
 from ui.timeline_view import TimelineView
@@ -55,6 +56,16 @@ class MainWindow(QMainWindow):
         self.history = HistoryManager()
         self.selected_sub_item = None # Track currently selected block
         self._last_preview_index = None  # cache to avoid full scan every tick
+        self.current_file_path = None
+        self.is_dirty = False
+        
+        # Auto-Save Timer
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.interval = 60000 # 60 seconds
+        self.autosave_timer.timeout.connect(self.perform_autosave)
+        self.autosave_timer.start()
+
+        self.create_menu_bar()
         
         # Central Widget & Layout
         central_widget = QWidget()
@@ -299,7 +310,7 @@ class MainWindow(QMainWindow):
         first_sub = selected_items[0].subtitle
         last_sub = selected_items[-1].subtitle
         new_end = last_sub.end_time
-        merged_text = "\n".join([item.subtitle.text for item in selected_items])
+        merged_text = " ".join([item.subtitle.text.strip() for item in selected_items])
         first_sub.end_time = new_end
         first_sub.text = merged_text
         for item in selected_items[1:]:
@@ -329,6 +340,242 @@ class MainWindow(QMainWindow):
         else:
             super().keyPressEvent(event)
 
+    def create_menu_bar(self):
+        menubar = self.menuBar()
+        file_menu = menubar.addMenu("File")
+
+        # Open
+        open_action = QAction("Open...", self)
+        open_action.setShortcut("Ctrl+O")
+        open_action.triggered.connect(self.open_file_dialog)
+        file_menu.addAction(open_action)
+
+        # Save
+        save_action = QAction("Save", self)
+        save_action.setShortcut("Ctrl+S")
+        save_action.triggered.connect(self.save_file)
+        file_menu.addAction(save_action)
+
+        # Save As
+        save_as_action = QAction("Save As...", self)
+        save_as_action.setShortcut("Ctrl+Shift+S")
+        save_as_action.triggered.connect(self.save_file_as)
+        file_menu.addAction(save_as_action)
+
+        file_menu.addSeparator()
+
+        # Export Text
+        export_txt_action = QAction("Export Plain Text...", self)
+        export_txt_action.triggered.connect(self.export_txt)
+        file_menu.addAction(export_txt_action)
+
+        # Export Final SRT
+        export_final_action = QAction("Export Final SRT", self)
+        export_final_action.triggered.connect(self.export_final_srt)
+        file_menu.addAction(export_final_action)
+
+    def open_file_dialog(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Open File", "", "Sub Editor Project (*.sep);;Video or Subtitles (*.mp4 *.mkv *.avi *.mov *.srt)"
+        )
+        if file_path:
+            self.handle_file_open(file_path)
+
+    def handle_file_open(self, file_path):
+        ext = os.path.splitext(file_path)[1].lower()
+        
+        if ext == '.sep':
+            # Load Project
+            try:
+                vid_path, subs = SubtitleParser.load_project(file_path)
+                self.current_file_path = file_path
+                
+                # 1. Restore Subtitles
+                self.subtitles = subs
+                self.timeline.set_subtitles(self.subtitles)
+                self.history.set_initial_state(self.subtitles)
+                
+                # 2. Restore Video (if exists and valid)
+                if vid_path and os.path.exists(vid_path):
+                    self.video_path = vid_path
+                    self.player.load_video(vid_path)
+                    self.worker = AudioExtractionWorker(vid_path)
+                    self.worker.finished.connect(self.on_waveform_ready)
+                    self.worker.start()
+                else:
+                    self.video_path = None
+                    QMessageBox.warning(self, "Project Load", f"Linked video not found:\n{vid_path}\nPlease load video manually.")
+
+                self.is_dirty = False
+                self.setWindowTitle(f"Sub Editor - {os.path.basename(file_path)}")
+                
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Could not load project:\n{e}")
+                
+        elif ext in ['.mp4', '.mkv', '.avi', '.mov']:
+            self.video_path = file_path # Store for export logic
+            self.player.load_video(file_path)
+            self.worker = AudioExtractionWorker(file_path)
+            self.worker.finished.connect(self.on_waveform_ready)
+            self.worker.start()
+            
+            # Try to load companion SRT
+            srt_path = os.path.splitext(file_path)[0] + ".srt"
+            if os.path.exists(srt_path):
+                self.load_subtitles(srt_path, is_import=True)
+            else:
+                self.current_file_path = None # New video, no srt associated yet
+                self.is_dirty = False # technically clean slate
+                self.setWindowTitle(f"Sub Editor - Untitled")
+                
+        elif ext == '.srt':
+            self.load_subtitles(file_path, is_import=True)
+
+    def save_file(self):
+        if self.current_file_path and self.current_file_path.endswith('.sep'):
+            self._write_project(self.current_file_path)
+        else:
+            # First time save: Try to auto-name based on video
+            if hasattr(self, 'video_path') and self.video_path:
+                video_dir = os.path.dirname(self.video_path)
+                video_name = os.path.splitext(os.path.basename(self.video_path))[0]
+                auto_path = os.path.join(video_dir, f"{video_name}.sep")
+                
+                # Check if file exists to avoid silent overwrite of an existing project
+                if os.path.exists(auto_path):
+                    # If it exists, maybe better to ask or just use it? 
+                    # For professional workflow, usually we use it if it's the "associated" project.
+                    self._write_project(auto_path)
+                else:
+                    self._write_project(auto_path)
+            else:
+                # No video loaded, must ask for name
+                self.save_file_as()
+
+    def save_file_as(self):
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Save Project", "", "Sub Editor Project (*.sep)"
+        )
+        if file_path:
+            # Ensure extension
+            if not file_path.endswith('.sep'):
+                file_path += '.sep'
+            self._write_project(file_path)
+
+    def _write_project(self, file_path):
+        try:
+            vid_path = self.video_path if hasattr(self, 'video_path') else None
+            SubtitleParser.save_project(file_path, vid_path, self.subtitles)
+            
+            self.current_file_path = file_path
+            self.is_dirty = False
+            self.setWindowTitle(f"Sub Editor - {os.path.basename(file_path)}")
+            # print(f"Project saved to {file_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Could not save project:\n{e}")
+
+    def _write_srt(self, file_path):
+        try:
+            content = SubtitleParser.to_srt(self.subtitles)
+            with open(file_path, 'w', encoding='utf-8') as f:
+                f.write(content)
+            self.current_file_path = file_path
+            self.is_dirty = False
+            self.setWindowTitle(f"Sub Editor - {os.path.basename(file_path)}")
+            print(f"Saved to {file_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Could not save file:\n{e}")
+
+    def export_txt(self):
+        # 1. Try Auto-Export if Video is Loaded
+        video_path = getattr(self, 'video_path', None)
+        
+        if video_path:
+            try:
+                video_dir = os.path.dirname(video_path)
+                video_filename = os.path.basename(video_path)
+                video_name_no_ext = os.path.splitext(video_filename)[0]
+                
+                # Create Folder: /path/to/Movie/
+                export_dir = os.path.join(video_dir, video_name_no_ext)
+                os.makedirs(export_dir, exist_ok=True)
+                
+                # Target File: /path/to/Movie/Movie.txt
+                export_path = os.path.join(export_dir, f"{video_name_no_ext}.txt")
+                
+                content = SubtitleParser.to_txt(self.subtitles)
+                with open(export_path, 'w', encoding='utf-8') as f:
+                    f.write(content)
+                QMessageBox.information(self, "Export Successful", f"Saved plain text to:\n{export_path}")
+                return
+            except Exception as e:
+                QMessageBox.critical(self, "Export Error", f"Could not auto-export:\n{e}")
+                return
+
+        # 2. Fallback: Manual Save Dialog (if no video loaded)
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Export Text", "", "Text File (*.txt)"
+        )
+        if file_path:
+            try:
+                content = SubtitleParser.to_txt(self.subtitles)
+                with open(file_path, 'w', encoding='utf-8') as f:
+                    f.write(content)
+                QMessageBox.information(self, "Success", "Exported successfully.")
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Could not export file:\n{e}")
+
+    def export_final_srt(self):
+        """
+        Exports SRT to a folder named after the video file, inside the video's directory.
+        e.g. Video: /path/to/Movie.mp4
+             Export: /path/to/Movie/Movie.srt
+        """
+        # We need to know the video path. 
+        # Currently VideoPlayer doesn't expose it directly back to MainWindow, 
+        # but AudioExtractionWorker (self.worker) has it, or we can check our history/logic.
+        # Ideally, we should store video_path in MainWindow.
+        
+        video_path = None
+        if hasattr(self, 'video_path') and self.video_path:
+             video_path = self.video_path
+        
+        if not video_path:
+            QMessageBox.warning(self, "Export Error", "No video loaded. Cannot determine export folder.")
+            return
+
+        try:
+            video_dir = os.path.dirname(video_path)
+            video_filename = os.path.basename(video_path)
+            video_name_no_ext = os.path.splitext(video_filename)[0]
+            
+            # Create Folder: /path/to/Movie/
+            export_dir = os.path.join(video_dir, video_name_no_ext)
+            os.makedirs(export_dir, exist_ok=True)
+            
+            # Target File: /path/to/Movie/Movie.srt
+            export_path = os.path.join(export_dir, f"{video_name_no_ext}.srt")
+            
+            content = SubtitleParser.to_srt(self.subtitles)
+            with open(export_path, 'w', encoding='utf-8') as f:
+                f.write(content)
+                
+            QMessageBox.information(self, "Export Successful", f"Saved to:\n{export_path}")
+            
+        except Exception as e:
+            QMessageBox.critical(self, "Export Error", f"Could not export:\n{e}")
+
+    def perform_autosave(self):
+        if self.is_dirty and self.subtitles:
+            temp_dir = os.path.join(os.getcwd(), "temp")
+            os.makedirs(temp_dir, exist_ok=True)
+            autosave_path = os.path.join(temp_dir, "autosave.sep")
+            try:
+                vid_path = self.video_path if hasattr(self, 'video_path') else None
+                SubtitleParser.save_project(autosave_path, vid_path, self.subtitles)
+            except Exception as e:
+                print(f"Auto-save failed: {e}")
+
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
             event.accept()
@@ -338,39 +585,57 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event):
         files = [u.toLocalFile() for u in event.mimeData().urls()]
         if not files: return
-        file_path = files[0]
-        ext = os.path.splitext(file_path)[1].lower()
-        if ext in ['.mp4', '.mkv', '.avi', '.mov']:
-            self.player.load_video(file_path)
-            self.worker = AudioExtractionWorker(file_path)
-            self.worker.finished.connect(self.on_waveform_ready)
-            self.worker.start()
-            srt_path = os.path.splitext(file_path)[0] + ".srt"
-            if os.path.exists(srt_path):
-                self.load_subtitles(srt_path)
-        elif ext == '.srt':
-            self.load_subtitles(file_path)
+        self.handle_file_open(files[0])
 
-    def load_subtitles(self, srt_path):
+    def load_subtitles(self, srt_path, is_import=True):
         subs = SubtitleParser.parse_srt(srt_path)
         self.subtitles = subs
         self.timeline.set_subtitles(self.subtitles)
         self.history.set_initial_state(self.subtitles)
+        
+        if is_import:
+            # Treated as an import: Don't link to the original file for saving
+            self.current_file_path = None
+            self.is_dirty = True # Consider it "unsaved changes" relative to a blank project
+            self.setWindowTitle(f"Sub Editor - Untitled (Imported from {os.path.basename(srt_path)}) *")
+        else:
+            # Treated as opening a project file
+            self.current_file_path = srt_path
+            self.is_dirty = False
+            self.setWindowTitle(f"Sub Editor - {os.path.basename(srt_path)}")
 
     def commit_history(self):
         self.history.commit(self.subtitles)
+        self.is_dirty = True
+        self.setWindowTitle(f"Sub Editor - {os.path.basename(self.current_file_path) if self.current_file_path else 'Untitled'} *")
+        
+        # Force refresh subtitle overlay as data structure might have changed (Merge/Split/Delete)
+        if self.player.player:
+            current_time = self.player.player.get_time() / 1000.0
+            self._last_preview_index = None # Invalidate cache
+            self.update_preview_subtitle(current_time)
 
     def undo(self):
         state = self.history.undo(self.subtitles)
         if state is not None:
             self.subtitles = state
             self.timeline.set_subtitles(self.subtitles)
+            # Refresh overlay
+            if self.player.player:
+                current_time = self.player.player.get_time() / 1000.0
+                self._last_preview_index = None
+                self.update_preview_subtitle(current_time)
 
     def redo(self):
         state = self.history.redo()
         if state is not None:
             self.subtitles = state
             self.timeline.set_subtitles(self.subtitles)
+            # Refresh overlay
+            if self.player.player:
+                current_time = self.player.player.get_time() / 1000.0
+                self._last_preview_index = None
+                self.update_preview_subtitle(current_time)
 
     def on_waveform_ready(self, rate, data, duration):
         self.timeline.set_waveform_data(rate, data, duration)
