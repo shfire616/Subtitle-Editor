@@ -132,6 +132,24 @@ class TimelineView(QGraphicsView):
             if isinstance(item, SubtitleItem):
                 item.update_text_scale(view_scale_x)
 
+    def _apply_zoom(self, factor):
+        if factor <= 0:
+            return
+        self.scale(factor, 1.0)
+        self.zoom_level *= factor
+        
+        # Force redraw of ruler
+        self.viewport().update()
+        
+        # Update text scale for items
+        self.update_items_scale()
+
+    def zoom_in(self):
+        self._apply_zoom(1.25)
+
+    def zoom_out(self):
+        self._apply_zoom(1 / 1.25)
+
     def toggle_split_mode(self):
         self.is_split_mode = not self.is_split_mode
         
@@ -177,22 +195,8 @@ class TimelineView(QGraphicsView):
         Zoom X-axis on Ctrl + Wheel
         """
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            zoom_in_factor = 1.25
-            zoom_out_factor = 1 / zoom_in_factor
-            
-            if event.angleDelta().y() > 0:
-                factor = zoom_in_factor
-            else:
-                factor = zoom_out_factor
-            
-            self.scale(factor, 1.0)
-            self.zoom_level *= factor
-            
-            # Force redraw of ruler
-            self.viewport().update()
-            
-            # Update text scale for items
-            self.update_items_scale()
+            factor = 1.25 if event.angleDelta().y() > 0 else (1 / 1.25)
+            self._apply_zoom(factor)
         else:
             super().wheelEvent(event)
 

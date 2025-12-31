@@ -96,6 +96,8 @@ class SubtitleItem(QGraphicsRectItem):
         super().__init__()
         self.subtitle = subtitle
         self.x_scale_factor = x_scale_factor
+        self.block_height = 24
+        self.base_y = -self.block_height  # lock Y so blocks don't drift vertically
         
         self.setBrush(QBrush(QColor(0, 255, 0, 80)))
         pen = QPen(QColor(0, 255, 0, 200), 1)
@@ -110,13 +112,18 @@ class SubtitleItem(QGraphicsRectItem):
         
         self.text_item = QGraphicsTextItem(subtitle.text, self)
         self.text_item.setDefaultTextColor(Qt.GlobalColor.white)
+        self.text_item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)  # Let parent handle drag/resize
+        self.text_item.setAcceptHoverEvents(False)  # Route hover to parent for cursor handling
         font = self.text_item.font()
         font.setPointSize(15) 
         font.setBold(True)
         self.text_item.setFont(font)
+        self.text_item.document().setDocumentMargin(0)
         
         self.resizing_edge = None
-        self.margin = 10 
+        self.resize_grab_width = 4  # smaller grab zone for resize
+        self.resize_release_extra = 2  # smaller buffer to exit resize state
+        self.text_padding = 1  # minimal padding (all sides)
         self.current_view_scale = 1.0
         
         # Split Mode State
@@ -134,13 +141,20 @@ class SubtitleItem(QGraphicsRectItem):
         self.text_item.setTransform(QTransform().scale(1.0 / view_scale_x, 1.0))
         
         # 2. Dynamic Elision
-        screen_width = self.rect().width() * view_scale_x
-        available_width = max(0, screen_width - 10)
+        available_width = max(0, (self.rect().width() - 2 * self.text_padding) * view_scale_x)
         
         font = self.text_item.font()
         fm = QFontMetrics(font)
-        elided = fm.elidedText(self.subtitle.text, Qt.TextElideMode.ElideRight, int(available_width))
-        self.text_item.setPlainText(elided)
+        min_char_width = fm.horizontalAdvance("M")
+        if available_width < min_char_width:
+            display_text = ""  # If nothing fits, hide text (no ellipsis)
+        else:
+            display_text = fm.elidedText(self.subtitle.text, Qt.TextElideMode.ElideRight, int(available_width))
+        self.text_item.setPlainText(display_text)
+        # Re-center text vertically based on actual glyph bounds
+        text_rect = self.text_item.boundingRect()
+        y_offset = max(0, (self.block_height - text_rect.height()) / 2)
+        self.text_item.setPos(self.text_padding, y_offset)
         
         # Update Overlay scale if it exists
         if self.overlay:
@@ -162,12 +176,13 @@ class SubtitleItem(QGraphicsRectItem):
         self.prepareGeometryChange()
         
         visual_width = max(1, width - 1)
-        self.setRect(0, 0, visual_width, 36)
-        self.setPos(x, -36) 
+        self.setRect(0, 0, visual_width, self.block_height)
+        self.setPos(x, self.base_y) 
         
-        self.text_item.setPos(5, 5)
-        # Dynamic text update based on new width
+        # Dynamic text update based on new width (handles centering)
         self.update_text_scale(self.current_view_scale) 
+        if self.overlay:
+            self.overlay.setPos(0, self.block_height + 5)
 
     def hoverEnterEvent(self, event):
         # We don't auto-show in lock mode (handled by view), 
@@ -180,19 +195,28 @@ class SubtitleItem(QGraphicsRectItem):
 
     def hoverMoveEvent(self, event):
         if not self.split_mode:
-            # Normal Resize Logic
+            # Normal Resize Logic with small grab zone and quick release
             pos = event.pos().x()
             width = self.rect().width()
-            
-            if pos < self.margin:
-                self.setCursor(Qt.CursorShape.SizeHorCursor)
-                self.resizing_edge = 'left'
-            elif pos > width - self.margin:
-                self.setCursor(Qt.CursorShape.SizeHorCursor)
-                self.resizing_edge = 'right'
-            else:
-                self.setCursor(Qt.CursorShape.ArrowCursor)
+            grab = self.resize_grab_width
+            release_margin = grab + self.resize_release_extra  # buffer to exit resize state
+
+            if self.resizing_edge == 'left' and pos > release_margin:
                 self.resizing_edge = None
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            elif self.resizing_edge == 'right' and pos < width - release_margin:
+                self.resizing_edge = None
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+
+            if self.resizing_edge is None:
+                if pos < grab:
+                    self.setCursor(Qt.CursorShape.SizeHorCursor)
+                    self.resizing_edge = 'left'
+                elif pos > width - grab:
+                    self.setCursor(Qt.CursorShape.SizeHorCursor)
+                    self.resizing_edge = 'right'
+                else:
+                    self.setCursor(Qt.CursorShape.ArrowCursor)
         super().hoverMoveEvent(event)
 
     def show_overlay(self):
@@ -200,13 +224,7 @@ class SubtitleItem(QGraphicsRectItem):
         self.overlay = SplitOverlay(self.subtitle.text, self)
         
         # Position: BELOW the block to avoid Ruler
-        # Block is at Y=-36, Height=36. Bottom is Y=0.
-        # So we set Overlay at (0, 36 + 5) relative to Item?
-        # Item starts at -36. 
-        # (0, 0) in Item coords is Top-Left of Item.
-        # Height is 36. Bottom is 36.
-        # So (0, 41) puts it 5px below the bottom.
-        self.overlay.setPos(0, 41)
+        self.overlay.setPos(0, self.rect().height() + 5)
         
         # Apply Inverse Scale so it looks constant size
         self.overlay.setTransform(QTransform().scale(1.0 / self.current_view_scale, 1.0))
@@ -242,4 +260,8 @@ class SubtitleItem(QGraphicsRectItem):
         super().mouseReleaseEvent(event)
 
     def itemChange(self, change, value):
+        # Lock vertical position; only allow horizontal movement
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange:
+            new_pos = value
+            return QPointF(new_pos.x(), self.base_y)
         return super().itemChange(change, value)

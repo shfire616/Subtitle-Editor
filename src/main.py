@@ -116,6 +116,21 @@ class MainWindow(QMainWindow):
         
         self.shortcut_merge = QShortcut(QKeySequence("M"), self)
         self.shortcut_merge.activated.connect(self.merge_subtitles)
+
+        # Timeline Zoom Shortcuts (Cmd/Ctrl + =/-)
+        zoom_in_sequences = ["Ctrl++", "Ctrl+=", "Meta++", "Meta+="]
+        self.shortcuts_zoom_in = []
+        for seq in zoom_in_sequences:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(self.timeline.zoom_in)
+            self.shortcuts_zoom_in.append(sc)
+
+        zoom_out_sequences = ["Ctrl+-", "Meta+-"]
+        self.shortcuts_zoom_out = []
+        for seq in zoom_out_sequences:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(self.timeline.zoom_out)
+            self.shortcuts_zoom_out.append(sc)
         
         # Support Drag and Drop
         self.setAcceptDrops(True)
