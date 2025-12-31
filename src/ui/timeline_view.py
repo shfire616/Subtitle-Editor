@@ -1,7 +1,8 @@
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsLineItem, QFrame
 from PyQt6.QtCore import Qt, QRectF, pyqtSignal, QPointF
-from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QTransform
-from ui.widgets.subtitle_item import SubtitleItem
+from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QTransform, QPainterPath
+from ui.widgets.subtitle_item import SubtitleItem, SplitOverlay
+from ui.widgets.time_scrollbar import TimeScrollBar
 
 class TimelineScene(QGraphicsScene):
     def __init__(self, parent=None):
@@ -15,6 +16,7 @@ class TimelineView(QGraphicsView):
     time_seek_request = pyqtSignal(float) # Emits target time in seconds
     data_changed = pyqtSignal() # Emits when subtitle data is modified (for Undo)
     subtitle_split_request = pyqtSignal(object, int) # Item, CharIndex (Time is determined by playhead)
+    edit_request = pyqtSignal() # Request focus on edit field
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -23,8 +25,13 @@ class TimelineView(QGraphicsView):
         
         # UI Settings
         self.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        
+        # Custom ScrollBar
+        self.time_scrollbar = TimeScrollBar()
+        self.setHorizontalScrollBar(self.time_scrollbar)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         
         # We use a custom transform for zooming X only
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -35,6 +42,7 @@ class TimelineView(QGraphicsView):
         self.zoom_level = 1.0  # 1.0 = Default, higher is zoomed in
         self.is_scrubbing = False 
         self.is_split_mode = False
+        self.locked_split_item = None
         
         # Playhead (Red line)
         pen = QPen(QColor(255, 0, 0, 200), 2)
@@ -47,7 +55,7 @@ class TimelineView(QGraphicsView):
 
     def set_waveform_data(self, sample_rate, data, duration):
         """
-        Draw the waveform as a set of lines.
+        Draw the waveform as a single Path for performance.
         """
         self.scene.clear()
         self.waveform_data = data
@@ -62,17 +70,22 @@ class TimelineView(QGraphicsView):
         # Draw Waveform
         pen = QPen(QColor("#4a90e2"))
         pen.setWidth(1)
+        pen.setCosmetic(True) # Ensure lines remain sharp
         
-        # Shift waveform down to Y=50 (center) to leave space above for subtitles
+        path = QPainterPath()
+        
+        # Shift waveform down to Y=50 (center)
         wave_center_y = 50 
         
         x = 0
         for min_val, max_val in data:
-            # Normalize height to fit in +/- 40
             y_top = wave_center_y + (max_val / 32768) * 40
             y_bottom = wave_center_y + (min_val / 32768) * 40
-            self.scene.addLine(x, y_bottom, x, y_top, pen)
+            path.moveTo(x, y_bottom)
+            path.lineTo(x, y_top)
             x += 1
+            
+        self.scene.addPath(path, pen)
             
         self.scene.setSceneRect(0, -100, x, 200) # Scene height 200 (-100 to 100)
         self.zoom_level = 1.0
@@ -86,6 +99,10 @@ class TimelineView(QGraphicsView):
         if self.duration_seconds > 0:
             x = (seconds / self.duration_seconds) * total_points
             self.playhead.setLine(x, -100, x, 100)
+            
+            # Update ScrollBar
+            progress = seconds / self.duration_seconds
+            self.time_scrollbar.set_playhead_progress(progress)
 
     def set_subtitles(self, subtitles):
         """
@@ -117,16 +134,43 @@ class TimelineView(QGraphicsView):
 
     def toggle_split_mode(self):
         self.is_split_mode = not self.is_split_mode
-        # Update all items
-        for item in self.scene.items():
-            if isinstance(item, SubtitleItem):
-                item.set_split_mode(self.is_split_mode)
         
-        # Change cursor of view itself
         if self.is_split_mode:
+            # Entering Split Mode: Lock to Playhead
             self.setCursor(Qt.CursorShape.CrossCursor)
+            
+            # Find item under playhead
+            playhead_x = self.playhead.line().x1()
+            
+            # Find item at playhead position
+            found_item = None
+            # Search area: vertical slice at playhead X
+            items_at_playhead = self.scene.items(QRectF(playhead_x - 1, -100, 2, 200))
+            
+            for item in items_at_playhead:
+                if isinstance(item, SubtitleItem):
+                    found_item = item
+                    break
+            
+            if found_item:
+                self.locked_split_item = found_item
+                self.locked_split_item.set_split_mode(True)
+                self.locked_split_item.show_overlay()
+            else:
+                self.locked_split_item = None
+                
         else:
+            # Exiting Split Mode
             self.setCursor(Qt.CursorShape.ArrowCursor)
+            
+            if self.locked_split_item:
+                self.locked_split_item.set_split_mode(False)
+                self.locked_split_item = None
+            
+            # Ensure all items are reset
+            for item in self.scene.items():
+                if isinstance(item, SubtitleItem):
+                    item.set_split_mode(False)
 
     def wheelEvent(self, event):
         """
@@ -152,6 +196,21 @@ class TimelineView(QGraphicsView):
         else:
             super().wheelEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            item = self.itemAt(event.pos())
+            # Check for overlay or subtitle item
+            if isinstance(item, SplitOverlay) or (item and isinstance(item.parentItem(), SplitOverlay)):
+                 # Assuming double click on split overlay also means edit?
+                 # Or just SubtitleItem.
+                 # Let's support both.
+                 self.edit_request.emit()
+                 return
+            if isinstance(item, SubtitleItem) or (item and isinstance(item.parentItem(), SubtitleItem)):
+                self.edit_request.emit()
+                return
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event):
         # Shift + Left Click -> Rubber Band Selection
         if event.button() == Qt.MouseButton.LeftButton and (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
@@ -159,14 +218,24 @@ class TimelineView(QGraphicsView):
             super().mousePressEvent(event)
             return
 
-        # Existing Logic
+        # Split Logic (Check for SplitOverlay first)
         if self.is_split_mode and event.button() == Qt.MouseButton.LeftButton:
             item = self.itemAt(event.pos())
-            if isinstance(item, SubtitleItem) and item.split_index >= 0:
-                # Use split index from mouse, but time will be fetched from player in MainWindow
-                self.subtitle_split_request.emit(item, item.split_index)
-                
-                # Exit split mode
+            target_item = None
+            split_idx = -1
+            
+            # Handle click on text inside Overlay
+            if item is not None and isinstance(item.parentItem(), SplitOverlay):
+                item = item.parentItem()
+            
+            # Handle click on Overlay
+            if isinstance(item, SplitOverlay):
+                split_idx = item.split_index
+                if isinstance(item.parentItem(), SubtitleItem):
+                    target_item = item.parentItem()
+            
+            if target_item and split_idx >= 0:
+                self.subtitle_split_request.emit(target_item, split_idx)
                 self.toggle_split_mode()
                 return
 
@@ -206,6 +275,7 @@ class TimelineView(QGraphicsView):
                         prev_block = all_subs[clicked_index - 1]
                         prev_block.subtitle.end_time = target_time
                         prev_block.refresh()
+                    self.update_items_scale() # Update text elision
                     self.data_changed.emit()
                 else:
                     clicked_block.subtitle.end_time = target_time
@@ -214,6 +284,7 @@ class TimelineView(QGraphicsView):
                         next_block = all_subs[clicked_index + 1]
                         next_block.subtitle.start_time = target_time
                         next_block.refresh()
+                    self.update_items_scale() # Update text elision
                     self.data_changed.emit()
             else:
                 left_block = None
@@ -236,7 +307,11 @@ class TimelineView(QGraphicsView):
                     changes_made = True
                 
                 if changes_made:
+                    self.update_items_scale() # Update text elision
                     self.data_changed.emit()
+            
+            # Force redraw to prevent artifacts
+            self.scene.update()
                 
         elif event.button() == Qt.MouseButton.LeftButton:
             item = self.itemAt(event.pos())
@@ -331,50 +406,6 @@ class TimelineView(QGraphicsView):
             painter.restore()
             
             curr_time += step
-
-        # --- Mini Map (Global Timeline) at Bottom (Fixed Overlay) ---
-        if self.duration_seconds > 0:
-            painter.save()
-            painter.resetTransform() # Switch to Viewport coordinates
-            
-            # Viewport dimensions
-            vp_rect = self.viewport().rect()
-            w = vp_rect.width()
-            h = vp_rect.height()
-            
-            minimap_height = 10
-            minimap_y = h - minimap_height
-            
-            # Draw Background (Total Duration)
-            painter.fillRect(0, minimap_y, w, minimap_height, QColor(20, 20, 20))
-            
-            # Draw Visible Range Highlight
-            # We need to know what time range is currently visible
-            scene_rect_visible = self.mapToScene(vp_rect).boundingRect()
-            vis_start_x = scene_rect_visible.left()
-            vis_width_x = scene_rect_visible.width()
-            
-            total_width_scene = self.scene.width() # Approx len(data)
-            # Better: total width = duration * pixels_per_sec
-            # But pixels_per_sec varies? No, pixels_per_sec is data resolution.
-            # Total Scene Width = len(waveform_data) * 1 (since we draw 1 unit per point)
-            total_scene_width = len(self.waveform_data) if self.waveform_data is not None else 1
-            
-            if total_scene_width > 0:
-                # Map scene range to minimap range (0 to w)
-                map_start = (vis_start_x / total_scene_width) * w
-                map_width = (vis_width_x / total_scene_width) * w
-                
-                painter.fillRect(int(map_start), minimap_y, int(map_width), minimap_height, QColor(60, 60, 60))
-                
-                # Draw Playhead
-                playhead_x = self.playhead.line().x1()
-                map_playhead = (playhead_x / total_scene_width) * w
-                
-                painter.setPen(QPen(QColor("red"), 2))
-                painter.drawLine(int(map_playhead), minimap_y, int(map_playhead), h)
-            
-            painter.restore()
 
     def _handle_scrub(self, pos):
         scene_pos = self.mapToScene(pos)

@@ -50,7 +50,7 @@ class VideoPlayer(QWidget):
         
         # Setup Timer to poll time
         self.timer = QTimer(self)
-        self.timer.setInterval(50) # Faster update for smooth subs
+        self.timer.setInterval(30) # Faster update for smooth subs
         self.timer.timeout.connect(self._update_ui)
         
         # Duration check

@@ -89,6 +89,7 @@ class MainWindow(QMainWindow):
         self.timeline.setFixedHeight(250)
         self.timeline.time_seek_request.connect(self.player.seek)
         self.timeline.data_changed.connect(self.commit_history)
+        self.timeline.edit_request.connect(lambda: self.edit_field.setFocus())
         # Selection signal
         self.timeline.scene.selectionChanged.connect(self.on_selection_changed)
         self.timeline.subtitle_split_request.connect(self.perform_split)
@@ -201,6 +202,11 @@ class MainWindow(QMainWindow):
             self.commit_history()
 
     def keyPressEvent(self, event):
+        # If user is editing text, ignore global shortcuts like Space
+        if self.edit_field.hasFocus():
+            super().keyPressEvent(event)
+            return
+
         if event.key() == Qt.Key.Key_Space:
             self.player.toggle_pause()
         else:
