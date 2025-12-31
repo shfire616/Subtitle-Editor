@@ -315,13 +315,21 @@ class TimelineView(QGraphicsView):
                 
         elif event.button() == Qt.MouseButton.LeftButton:
             item = self.itemAt(event.pos())
+            
+            # Determine if we clicked on a SubtitleItem (or its child text)
+            interactive_item = None
             if isinstance(item, SubtitleItem):
+                interactive_item = item
+            elif item and isinstance(item.parentItem(), SubtitleItem):
+                interactive_item = item.parentItem()
+            
+            if interactive_item:
+                # Forward to item for dragging/resizing
                 super().mousePressEvent(event)
             else:
+                # Scrub timeline
                 self.is_scrubbing = True
                 self._handle_scrub(event.pos())
-        else:
-            super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.is_scrubbing:

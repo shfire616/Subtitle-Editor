@@ -165,8 +165,9 @@ class SubtitleItem(QGraphicsRectItem):
         self.setRect(0, 0, visual_width, 36)
         self.setPos(x, -36) 
         
-        self.text_item.setPlainText(self.subtitle.text) 
-        self.text_item.setPos(5, 5) 
+        self.text_item.setPos(5, 5)
+        # Dynamic text update based on new width
+        self.update_text_scale(self.current_view_scale) 
 
     def hoverEnterEvent(self, event):
         # We don't auto-show in lock mode (handled by view), 
