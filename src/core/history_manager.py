@@ -19,6 +19,8 @@ class HistoryManager:
         """
         Call this AFTER a change is finished (e.g. mouse release).
         """
+        if self._states_equal(new_subtitles, self.current_snapshot):
+            return  # No-op if nothing changed
         # Push the PREVIOUS state to undo stack
         self.undo_stack.append(self.current_snapshot)
         
@@ -72,3 +74,16 @@ class HistoryManager:
         
         print(f"History: Redo. Remaining: {len(self.redo_stack)}")
         return copy.deepcopy(next_state)
+
+    @staticmethod
+    def _states_equal(a, b):
+        if len(a) != len(b):
+            return False
+        for sa, sb in zip(a, b):
+            if (
+                sa.start_time != sb.start_time or
+                sa.end_time != sb.end_time or
+                sa.text != sb.text
+            ):
+                return False
+        return True

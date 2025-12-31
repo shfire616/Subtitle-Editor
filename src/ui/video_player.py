@@ -2,7 +2,7 @@ import sys
 import os
 import vlc
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFrame, QLabel, QSizePolicy
-from PyQt6.QtCore import pyqtSignal, QTimer, Qt
+from PyQt6.QtCore import pyqtSignal, QTimer, Qt, QRect
 from PyQt6.QtGui import QFont
 
 class VideoPlayer(QWidget):
@@ -28,18 +28,23 @@ class VideoPlayer(QWidget):
         # This prevents VLC from overwriting it on some platforms
         self.subtitle_label = QLabel(self)
         self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setWordWrap(False)
+        self.subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.subtitle_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         # Style: White text, black outline/shadow look via background
         self.subtitle_label.setStyleSheet("""
             QLabel {
                 color: white;
                 background-color: rgba(0, 0, 0, 0.4);
                 border-radius: 4px;
-                padding: 4px;
+                padding: 4px 10px;
             }
         """)
         font = QFont("Arial", 24, QFont.Weight.Bold)
         self.subtitle_label.setFont(font)
+        self._base_font_family = font.family()
+        self._base_font_weight = font.weight()
+        self._base_font_ratio = 24 / 720  # scale font size with video height
         self.subtitle_label.hide() # Hidden by default
         self.subtitle_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) # Click through
         # ------------------------
@@ -47,10 +52,11 @@ class VideoPlayer(QWidget):
         # Initialize VLC
         self.instance = vlc.Instance()
         self.player = self.instance.media_player_new()
+        self._video_size = None  # (w, h) from VLC for aspect calculations
         
         # Setup Timer to poll time
         self.timer = QTimer(self)
-        self.timer.setInterval(30) # Faster update for smooth subs
+        self.timer.setInterval(16) # ~60fps for smoother playhead/sub updates
         self.timer.timeout.connect(self._update_ui)
         
         # Duration check
@@ -59,17 +65,7 @@ class VideoPlayer(QWidget):
     def resizeEvent(self, event):
         # Keep subtitle centered at bottom
         if hasattr(self, 'subtitle_label'):
-            w = self.width()
-            h = self.height()
-            label_w = int(w * 0.8) # 80% width
-            label_h = 100
-            self.subtitle_label.setGeometry(
-                int((w - label_w) / 2), 
-                h - label_h - 20, 
-                label_w, 
-                label_h
-            )
-            self.subtitle_label.raise_() # Ensure on top
+            self._update_subtitle_geometry()
         super().resizeEvent(event)
 
     def set_subtitle_text(self, text):
@@ -78,20 +74,8 @@ class VideoPlayer(QWidget):
         else:
             self.subtitle_label.setText(text)
             self.subtitle_label.show()
-            self.subtitle_label.adjustSize() # Adjust height based on content
             self.subtitle_label.raise_() # Ensure on top
-            # Re-center
-            w = self.width()
-            h = self.height()
-            l_w = max(self.subtitle_label.width(), int(w * 0.6)) # Min width
-            l_h = self.subtitle_label.height() + 10
-            
-            self.subtitle_label.setGeometry(
-                int((w - l_w) / 2), 
-                h - l_h - 30, # 30px from bottom
-                l_w, 
-                l_h
-            )
+            self._update_subtitle_geometry()
 
     def load_video(self, file_path):
         if os.path.exists(file_path):
@@ -158,6 +142,60 @@ class VideoPlayer(QWidget):
                     self._duration = d / 1000.0
                     self.duration_changed.emit(self._duration)
 
+            # Update cached video size (for aspect ratio)
+            if self._video_size is None:
+                try:
+                    size = self.player.video_get_size(0)
+                    if size and size[0] > 0 and size[1] > 0:
+                        self._video_size = size
+                except Exception:
+                    pass
+        # Keep subtitle aligned on resize/size changes
+        if self.subtitle_label.isVisible():
+            self._update_subtitle_geometry()
+
     def closeEvent(self, event):
         self.player.stop()
         super().closeEvent(event)
+
+    def _compute_video_rect(self):
+        """Compute displayed video rect inside video_frame, preserving aspect."""
+        frame_w = self.video_frame.width()
+        frame_h = self.video_frame.height()
+        if frame_w <= 0 or frame_h <= 0:
+            return QRect(0, 0, 0, 0)
+
+        vid_w, vid_h = self._video_size if self._video_size else (frame_w, frame_h)
+        if vid_w <= 0 or vid_h <= 0:
+            return QRect(0, 0, frame_w, frame_h)
+
+        scale = min(frame_w / vid_w, frame_h / vid_h)
+        disp_w = int(vid_w * scale)
+        disp_h = int(vid_h * scale)
+        x = (frame_w - disp_w) // 2
+        y = (frame_h - disp_h) // 2
+        return QRect(x, y, disp_w, disp_h)
+
+    def _update_subtitle_geometry(self):
+        """Position subtitle bar across the displayed video width (inside letterbox)."""
+        rect = self._compute_video_rect()
+        frame_geo = self.video_frame.geometry()
+        if rect.width() <= 0 or rect.height() <= 0 or frame_geo.width() <= 0:
+            return
+
+        # Scale font with video height so text size follows video scaling
+        target_size = max(12, int(rect.height() * self._base_font_ratio))
+        font = QFont(self._base_font_family, target_size, self._base_font_weight)
+        self.subtitle_label.setFont(font)
+
+        fm = self.subtitle_label.fontMetrics()
+        padding_y = 4
+        label_w = rect.width()
+        label_h = fm.height() + padding_y * 2
+
+        x = frame_geo.x() + rect.x()
+        y = frame_geo.y() + rect.y() + rect.height() - label_h - 30
+
+        self.subtitle_label.setFixedSize(label_w, label_h)
+        self.subtitle_label.setGeometry(x, y, label_w, label_h)
+        self.subtitle_label.raise_()

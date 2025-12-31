@@ -1,6 +1,6 @@
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsLineItem, QFrame
-from PyQt6.QtCore import Qt, QRectF, pyqtSignal, QPointF
-from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QTransform, QPainterPath
+from PyQt6.QtCore import Qt, QRectF, pyqtSignal, QPointF, QPoint, QRect
+from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QTransform, QPainterPath, QFont
 from ui.widgets.subtitle_item import SubtitleItem, SplitOverlay
 from ui.widgets.time_scrollbar import TimeScrollBar
 
@@ -25,7 +25,7 @@ class TimelineView(QGraphicsView):
         
         # UI Settings
         self.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.BoundingRectViewportUpdate)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         
         # Custom ScrollBar
@@ -43,12 +43,11 @@ class TimelineView(QGraphicsView):
         self.is_scrubbing = False 
         self.is_split_mode = False
         self.locked_split_item = None
-        
-        # Playhead (Red line)
-        pen = QPen(QColor(255, 0, 0, 200), 2)
-        pen.setCosmetic(True)
-        self.playhead = self.scene.addLine(0, -1000, 0, 1000, pen)
-        self.playhead.setZValue(1000)
+        self.current_time = 0.0
+        self.overlap_markers = []  # list of x positions (scene coords) to render in foreground
+        self.playhead_x = 0.0
+        self.last_playhead_x = 0.0
+        self._has_data_change = False  # track if an interaction mutated subtitle geometry
         
         # Group to hold waveform lines for easier scaling
         self.waveform_group_item = None
@@ -60,12 +59,9 @@ class TimelineView(QGraphicsView):
         self.scene.clear()
         self.waveform_data = data
         self.duration_seconds = duration
-        
-        # Re-add playhead
-        pen = QPen(QColor("red"), 2)
-        pen.setCosmetic(True)
-        self.playhead = self.scene.addLine(0, -100, 0, 100, pen)
-        self.playhead.setZValue(1000)
+        self.overlap_markers.clear()
+        self.playhead_x = 0.0
+        self.last_playhead_x = 0.0
         
         # Draw Waveform
         pen = QPen(QColor("#4a90e2"))
@@ -98,11 +94,18 @@ class TimelineView(QGraphicsView):
         total_points = len(self.waveform_data)
         if self.duration_seconds > 0:
             x = (seconds / self.duration_seconds) * total_points
-            self.playhead.setLine(x, -100, x, 100)
+            old_x = self.playhead_x
+            self.playhead_x = x
+            self._invalidate_playhead(old_x, x)
+            self.current_time = seconds
             
             # Update ScrollBar
             progress = seconds / self.duration_seconds
             self.time_scrollbar.set_playhead_progress(progress)
+            
+            # Auto-scroll to keep playhead in view (when not user scrubbing)
+            if not self.is_scrubbing:
+                self._auto_scroll_playhead()
 
     def set_subtitles(self, subtitles):
         """
@@ -112,19 +115,66 @@ class TimelineView(QGraphicsView):
             return
             
         self.clear_subtitles()
+        self.clear_overlap_markers()
         
         x_scale = len(self.waveform_data) / self.duration_seconds
         for sub in subtitles:
-            item = SubtitleItem(sub, x_scale)
+            item = SubtitleItem(sub, x_scale, on_change=self.mark_changed)
             self.scene.addItem(item)
             
         self.update_items_scale() # Apply initial anti-scale
+        self.recompute_overlaps()
+        self.viewport().update()
 
     def clear_subtitles(self):
         """Removes only SubtitleItem objects from the scene."""
         for item in self.scene.items():
             if isinstance(item, SubtitleItem):
                 self.scene.removeItem(item)
+    
+    def clear_overlap_markers(self):
+        self.overlap_markers.clear()
+    
+    def _mark_overlaps(self, subtitles, x_scale):
+        """Detect overlaps and cache x positions for red '!' markers on the ruler area."""
+        if not subtitles:
+            return
+        subs_sorted = sorted(subtitles, key=lambda s: s.start_time)
+        for prev, curr in zip(subs_sorted, subs_sorted[1:]):
+            if curr.start_time < prev.end_time:
+                overlap_x = curr.start_time * x_scale
+                self.overlap_markers.append(overlap_x)
+
+    def recompute_overlaps(self):
+        if self.duration_seconds <= 0 or self.waveform_data is None:
+            return
+        items = self._iter_subtitle_items()
+        subtitles = [i.subtitle for i in items]
+        self.clear_overlap_markers()
+        x_scale = len(self.waveform_data) / self.duration_seconds
+        self._mark_overlaps(subtitles, x_scale)
+        self.viewport().update()
+
+    def _invalidate_playhead(self, old_x, new_x):
+        """Request a minimal repaint covering old and new playhead positions."""
+        if self.waveform_data is None or self.duration_seconds <= 0:
+            return
+        p_old = self.mapFromScene(QPointF(old_x, 0))
+        p_new = self.mapFromScene(QPointF(new_x, 0))
+        margin = 6
+        x = int(min(p_old.x(), p_new.x())) - margin
+        w = int(abs(p_new.x() - p_old.x())) + margin * 2 + 1
+        rect = QRect(x, 0, w, self.viewport().height())
+        self.viewport().update(rect)
+
+    def _auto_scroll_playhead(self):
+        """Center/scroll timeline so playhead stays visible in viewport."""
+        view_rect = self.mapToScene(self.viewport().rect()).boundingRect()
+        margin = view_rect.width() * 0.3  # allow some lead/lag before recentring
+        if self.playhead_x < (view_rect.left() + margin) or self.playhead_x > (view_rect.right() - margin):
+            current_center = self.mapToScene(self.viewport().rect().center())
+            target = QPointF(self.playhead_x, current_center.y())
+            self.centerOn(target)
     
     def update_items_scale(self):
         view_scale_x = self.transform().m11()
@@ -150,6 +200,48 @@ class TimelineView(QGraphicsView):
     def zoom_out(self):
         self._apply_zoom(1 / 1.25)
 
+    def _iter_subtitle_items(self):
+        return [i for i in self.scene.items() if isinstance(i, SubtitleItem)]
+
+    def mark_changed(self):
+        self._has_data_change = True
+
+    def _current_playhead_time(self):
+        if self.duration_seconds <= 0 or self.waveform_data is None:
+            return None
+        return self.current_time
+
+    def select_blocks_after_playhead(self):
+        playhead_time = self._current_playhead_time()
+        if playhead_time is None:
+            return
+        self.scene.clearSelection()
+        for item in self._iter_subtitle_items():
+            sub = item.subtitle
+            is_current = sub.start_time <= playhead_time <= sub.end_time
+            if is_current:
+                continue
+            if sub.start_time > playhead_time:
+                item.setSelected(True)
+
+    def select_blocks_before_playhead(self):
+        playhead_time = self._current_playhead_time()
+        if playhead_time is None:
+            return
+        self.scene.clearSelection()
+        for item in self._iter_subtitle_items():
+            sub = item.subtitle
+            is_current = sub.start_time <= playhead_time <= sub.end_time
+            if is_current:
+                continue
+            if sub.end_time < playhead_time:
+                item.setSelected(True)
+
+    def select_all_blocks(self):
+        self.scene.clearSelection()
+        for item in self._iter_subtitle_items():
+            item.setSelected(True)
+
     def toggle_split_mode(self):
         self.is_split_mode = not self.is_split_mode
         
@@ -158,7 +250,7 @@ class TimelineView(QGraphicsView):
             self.setCursor(Qt.CursorShape.CrossCursor)
             
             # Find item under playhead
-            playhead_x = self.playhead.line().x1()
+            playhead_x = self.playhead_x
             
             # Find item at playhead position
             found_item = None
@@ -217,6 +309,7 @@ class TimelineView(QGraphicsView):
 
     def mousePressEvent(self, event):
         # Shift + Left Click -> Rubber Band Selection
+        self._has_data_change = False  # reset change tracker for this interaction
         if event.button() == Qt.MouseButton.LeftButton and (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
             self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
             super().mousePressEvent(event)
@@ -348,7 +441,10 @@ class TimelineView(QGraphicsView):
         if self.is_scrubbing:
             self.is_scrubbing = False
         else:
-            self.data_changed.emit()
+            if self._has_data_change:
+                self.data_changed.emit()
+                self.recompute_overlaps()
+                self._has_data_change = False
         super().mouseReleaseEvent(event)
 
     def drawForeground(self, painter, rect):
@@ -365,7 +461,9 @@ class TimelineView(QGraphicsView):
         # Draw Background
         painter.fillRect(int(rect.left()), -100, int(rect.width()), ruler_height, QColor(45, 45, 45))
         # Draw Bottom Border
-        painter.setPen(QPen(QColor(80, 80, 80), 1))
+        border_pen = QPen(QColor(80, 80, 80), 1)
+        border_pen.setCosmetic(True)
+        painter.setPen(border_pen)
         painter.drawLine(int(rect.left()), -100 + ruler_height, int(rect.right()), -100 + ruler_height)
         
         # Calculate time range visible
@@ -386,7 +484,9 @@ class TimelineView(QGraphicsView):
         curr_time = (start_time // step) * step
         
         pen_major = QPen(QColor(180, 180, 180), 1)
+        pen_major.setCosmetic(True)
         pen_text = QPen(QColor(220, 220, 220), 1)
+        pen_text.setCosmetic(True)
         font = painter.font()
         font.setPointSize(9)
         font.setBold(True)
@@ -418,6 +518,38 @@ class TimelineView(QGraphicsView):
             painter.restore()
             
             curr_time += step
+
+        # Draw overlap markers ('!') in ruler area so they appear above the ruler fill
+        if self.overlap_markers:
+            painter.save()
+            marker_font = painter.font()
+            marker_font.setPointSize(12)
+            marker_font.setBold(True)
+            painter.setFont(marker_font)
+            marker_pen = QPen(QColor("red"), 1)
+            marker_pen.setCosmetic(True)
+            painter.setPen(marker_pen)
+            y_pos = -96  # near top of ruler to avoid time labels
+            view_scale_x = self.transform().m11()
+            if view_scale_x == 0:
+                view_scale_x = 1.0
+            for x in self.overlap_markers:
+                painter.save()
+                painter.translate(int(x), y_pos)
+                painter.scale(1.0 / view_scale_x, 1.0)
+                painter.drawText(0, 0, "!")
+                painter.restore()
+            painter.restore()
+
+        # Draw playhead as a cosmetic line in foreground to minimize scene updates
+        if self.duration_seconds > 0 and self.waveform_data is not None:
+            painter.save()
+            playhead_pen = QPen(QColor(255, 0, 0, 200), 2)
+            playhead_pen.setCosmetic(True)  # keep width constant on zoom
+            painter.setPen(playhead_pen)
+            x = self.playhead_x
+            painter.drawLine(int(x), -100, int(x), 100)
+            painter.restore()
 
     def _handle_scrub(self, pos):
         scene_pos = self.mapToScene(pos)

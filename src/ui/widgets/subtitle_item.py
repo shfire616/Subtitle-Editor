@@ -92,10 +92,11 @@ class SplitOverlay(QGraphicsRectItem):
             painter.drawLine(x, 0, x, int(self.rect().height()))
 
 class SubtitleItem(QGraphicsRectItem):
-    def __init__(self, subtitle, x_scale_factor):
+    def __init__(self, subtitle, x_scale_factor, on_change=None):
         super().__init__()
         self.subtitle = subtitle
         self.x_scale_factor = x_scale_factor
+        self.on_change = on_change  # callback to notify timeline when geometry/data changes
         self.block_height = 24
         self.base_y = -self.block_height  # lock Y so blocks don't drift vertically
         
@@ -248,11 +249,15 @@ class SubtitleItem(QGraphicsRectItem):
             else:
                 self.subtitle.end_time += delta_x / self.x_scale_factor
             self.refresh()
+            if self.on_change:
+                self.on_change()
         else:
             super().mouseMoveEvent(event)
             self.subtitle.start_time = self.pos().x() / self.x_scale_factor
             duration = self.rect().width() / self.x_scale_factor
             self.subtitle.end_time = self.subtitle.start_time + duration
+            if self.on_change:
+                self.on_change()
 
     def mouseReleaseEvent(self, event):
         self.resizing_edge = None
