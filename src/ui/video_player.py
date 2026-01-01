@@ -41,18 +41,38 @@ class VideoPlayer(QWidget):
             }
         """)
         self.subtitle_label.setWordWrap(True)
-        font = QFont("Arial", 24, QFont.Weight.Bold)
+        
+        # Use system/application font instead of hardcoded Arial
+        font = self.font() 
+        font.setWeight(QFont.Weight.Bold)
+        # Increased base size from 24 -> 36 to address "too small" complaint
+        base_size = 36 
+        font.setPixelSize(base_size)
+        
         self.subtitle_label.setFont(font)
         self._base_font_family = font.family()
         self._base_font_weight = font.weight()
-        self._base_font_ratio = 24 / 720  # scale font size with video height
+        self._base_font_ratio = base_size / 720  # scale font size with video height
         self.subtitle_label.hide() # Hidden by default
         self.subtitle_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) # Click through
         # ------------------------
 
         # Initialize VLC
-        self.instance = vlc.Instance()
-        self.player = self.instance.media_player_new()
+        try:
+            self.instance = vlc.Instance()
+            self.player = self.instance.media_player_new()
+        except NameError:
+             # This can happen if libvlc is not found by python-vlc
+            print("="*60)
+            print("CRITICAL ERROR: VLC Media Player libraries not found.")
+            print("Please install VLC Media Player for your OS:")
+            print(" - Linux: sudo apt install vlc")
+            print(" - Windows/Mac: Install VLC from videolan.org")
+            print("="*60)
+            raise
+        except Exception as e:
+            print(f"Error initializing VLC: {e}")
+            raise
         self._video_size = None  # (w, h) from VLC for aspect calculations
         
         # Setup Timer to poll time
@@ -88,9 +108,9 @@ class VideoPlayer(QWidget):
             
             # Embed VLC into Qt Frame
             if sys.platform.startswith('linux'):
-                self.player.set_xwindow(self.video_frame.winId())
+                self.player.set_xwindow(int(self.video_frame.winId()))
             elif sys.platform == "win32":
-                self.player.set_hwnd(self.video_frame.winId())
+                self.player.set_hwnd(int(self.video_frame.winId()))
             elif sys.platform == "darwin":
                 try:
                     import ctypes

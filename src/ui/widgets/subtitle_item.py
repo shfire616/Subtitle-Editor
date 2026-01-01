@@ -17,7 +17,9 @@ class SplitOverlay(QGraphicsRectItem):
         # Text Item
         self.text_item = QGraphicsTextItem(text, self)
         self.text_item.setDefaultTextColor(Qt.GlobalColor.white)
-        font = QFont("Arial", 14) # Fixed readable size
+        # Use default font, remove hardcoded Arial
+        font = self.text_item.font()
+        font.setPointSize(12) 
         self.text_item.setFont(font)
         self.text_item.setPos(5, 5)
         # Important: Disable hover on text item so parent (Overlay) gets events
@@ -116,7 +118,7 @@ class SubtitleItem(QGraphicsRectItem):
         self.text_item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)  # Let parent handle drag/resize
         self.text_item.setAcceptHoverEvents(False)  # Route hover to parent for cursor handling
         font = self.text_item.font()
-        font.setPointSize(15) 
+        font.setPointSize(11) # Reduced from 15 to be less overwhelming
         font.setBold(True)
         self.text_item.setFont(font)
         self.text_item.document().setDocumentMargin(0)

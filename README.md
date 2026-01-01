@@ -10,6 +10,11 @@ A professional, cross-platform subtitle editor built with Python and PyQt6, desi
 
 ## Prerequisites
 
+### Linux (Ubuntu/Debian/Mint)
+```bash
+sudo apt install ffmpeg vlc libxcb-cursor0
+```
+
 ### macOS (Homebrew)
 ```bash
 brew install ffmpeg

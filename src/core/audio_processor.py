@@ -72,6 +72,9 @@ class AudioProcessor:
         except ffmpeg.Error as e:
             print(f"FFmpeg Error: {e.stderr.decode('utf-8')}")
             return 44100, np.zeros((0, 2))
+        except FileNotFoundError:
+            print("FFmpeg not found. Please ensure FFmpeg is installed and added to your system PATH.")
+            return 44100, np.zeros((0, 2))
         except Exception as e:
             print(f"Error processing audio: {e}")
             return 44100, np.zeros((0, 2))

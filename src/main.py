@@ -11,7 +11,7 @@ except Exception as e:
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
                              QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, 
                              QLabel, QFileDialog, QMessageBox, QMenu, QInputDialog)
-from PyQt6.QtGui import QKeySequence, QShortcut, QAction
+from PyQt6.QtGui import QKeySequence, QShortcut, QAction, QFont
 from PyQt6.QtCore import Qt, QTimer, QSettings
 
 from ui.video_player import VideoPlayer
@@ -1212,6 +1212,14 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Sub Editor")
     app.setApplicationDisplayName("Sub Editor")
+    
+    # Set Global Font Strategy
+    # This ensures a consistent look across platforms
+    font = QFont()
+    font.setStyleHint(QFont.StyleHint.SansSerif)
+    font.setPointSize(10) # Standard UI size
+    app.setFont(font)
+
     window = MainWindow()
     window.show()
     sys.exit(app.exec())
