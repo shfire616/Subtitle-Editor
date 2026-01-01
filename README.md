@@ -63,4 +63,12 @@ python src/main.py
 - Select all: Cmd/Ctrl+A
 - Playback speed down/up: K / L (clamped 1.0x–2.5x; snaps to presets)
 
-For detailed specifications and roadmap, see [SPEC.md](SPEC.md).
+## Building for Release
+
+To package the application into a standalone executable for Linux, Windows, or macOS, please refer to the detailed instructions in [PACKAGING.md](PACKAGING.md).
+
+Quick start:
+1.  `pip install pyinstaller`
+2.  Run the platform-specific `pyinstaller` command listed in `PACKAGING.md`.
+
+

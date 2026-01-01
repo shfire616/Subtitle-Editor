@@ -11,7 +11,8 @@ except Exception as e:
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
                              QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, 
                              QLabel, QFileDialog, QMessageBox, QMenu, QInputDialog)
-from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QFont
+from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QFont, QShortcut
+from PyQt6.QtCore import Qt, QTimer, QSettings
 
 from ui.video_player import VideoPlayer
 from ui.timeline_view import TimelineView
