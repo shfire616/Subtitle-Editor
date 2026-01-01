@@ -11,8 +11,7 @@ except Exception as e:
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
                              QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, 
                              QLabel, QFileDialog, QMessageBox, QMenu, QInputDialog)
-from PyQt6.QtGui import QKeySequence, QShortcut, QAction, QFont
-from PyQt6.QtCore import Qt, QTimer, QSettings
+from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QFont
 
 from ui.video_player import VideoPlayer
 from ui.timeline_view import TimelineView
@@ -24,6 +23,7 @@ from core.workers import AudioExtractionWorker
 from core.subtitle_parser import SubtitleParser, Subtitle
 from core.history_manager import HistoryManager
 from utils.text_formatter import auto_format_text
+from utils.system import setup_environment, resource_path
 
 VERSION = "1.0.0"
 COPYRIGHT = "Copyright © 2025 William Tam"
@@ -1209,6 +1209,7 @@ class MainWindow(QMainWindow):
             self.player.set_subtitle_text(self.subtitles[found_idx].text)
 
 def main():
+    setup_environment() # Configure environment for bundled apps
     app = QApplication(sys.argv)
     app.setApplicationName("Sub Editor")
     app.setApplicationDisplayName("Sub Editor")
