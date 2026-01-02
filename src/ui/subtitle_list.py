@@ -165,7 +165,8 @@ class SubtitleListWidget(QTableWidget):
         self.itemDoubleClicked.connect(self.on_item_double_clicked)
         
         self._is_updating = False
-        self.max_chars_limit = 20
+        self.max_chars_latin = 40 # Default for English
+        self.max_chars_cjk = 20   # Default for Chinese
 
     def on_item_clicked(self, item):
         """Jump playhead on any click; edit only if text column."""
@@ -194,29 +195,42 @@ class SubtitleListWidget(QTableWidget):
             return
         super().keyPressEvent(event)
 
-    def set_max_chars_limit(self, limit):
-        self.max_chars_limit = limit
+    def set_max_chars_limits(self, latin_limit, cjk_limit):
+        self.max_chars_latin = latin_limit
+        self.max_chars_cjk = cjk_limit
         # Refresh all rows
         self._is_updating = True # Avoid signals
         for row in range(self.rowCount()):
+            item_text = self.item(row, 3)
             item_len = self.item(row, 4)
-            if item_len:
-                try:
-                    length = int(item_len.text())
-                    self._apply_len_color(item_len, length)
-                except ValueError:
-                    pass
+            if item_text and item_len:
+                text = item_text.data(Qt.ItemDataRole.UserRole) or item_text.text()
+                self._apply_len_color(item_len, text)
         self._is_updating = False
 
-    def update_len_display(self, row, length):
+    def update_len_display(self, row, text):
         """Updates the length column text and color for a specific row."""
         item_len = self.item(row, 4)
         if item_len:
-            item_len.setText(str(length))
-            self._apply_len_color(item_len, length)
+            item_len.setText(str(len(text)))
+            self._apply_len_color(item_len, text)
 
-    def _apply_len_color(self, item, length):
-        if length > self.max_chars_limit:
+    def _apply_len_color(self, item, text):
+        if not text:
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
+            return
+
+        # 1. Detect Language Ratio
+        # Latin: ASCII characters (0-127), primarily letters, digits, punctuation, spaces
+        latin_count = sum(1 for c in text if ord(c) < 128)
+        total_len = len(text)
+        latin_ratio = latin_count / total_len if total_len > 0 else 0
+        
+        # 2. Choose Limit (English dominant if > 70%)
+        limit = self.max_chars_latin if latin_ratio > 0.7 else self.max_chars_cjk
+        
+        # 3. Apply Color
+        if total_len > limit:
             item.setForeground(QBrush(QColor("red")))
         else:
             # Clear color (restore default)
@@ -257,7 +271,7 @@ class SubtitleListWidget(QTableWidget):
             item_len = QTableWidgetItem(str(text_len))
             item_len.setFlags(item_len.flags() ^ Qt.ItemFlag.ItemIsEditable)
             item_len.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self._apply_len_color(item_len, text_len)
+            self._apply_len_color(item_len, sub.text)
             self.setItem(row, 4, item_len)
             
         self._is_updating = False
@@ -310,3 +324,10 @@ class SubtitleListWidget(QTableWidget):
 
     def handle_merge_next_request(self, row):
         self.merge_next_requested.emit(row)
+
+    def set_font_size(self, size):
+        font = self.font()
+        font.setPointSize(size)
+        self.setFont(font)
+        # Adjust row height to match font size
+        self.verticalHeader().setDefaultSectionSize(size + 15)

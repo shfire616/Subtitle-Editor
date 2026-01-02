@@ -10,7 +10,7 @@ except Exception as e:
 
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
                              QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, 
-                             QLabel, QFileDialog, QMessageBox, QMenu, QInputDialog)
+                             QLabel, QFileDialog, QMessageBox, QMenu, QInputDialog, QDialog, QGridLayout)
 from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QFont, QShortcut
 from PyQt6.QtCore import Qt, QTimer, QSettings
 
@@ -26,7 +26,7 @@ from core.history_manager import HistoryManager
 from utils.text_formatter import auto_format_text
 from utils.system import setup_environment, resource_path
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 COPYRIGHT = "Copyright © 2025 William Tam"
 
 class NoDragSplitterHandle(QSplitterHandle):
@@ -53,6 +53,78 @@ class NoDragSplitter(QSplitter):
     def createHandle(self):
         return NoDragSplitterHandle(self.orientation(), self)
 
+class MaxCharsDialog(QDialog):
+    """Dialog to set CJK and Latin character limits."""
+    def __init__(self, cjk_val, latin_val, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Character Limits")
+        layout = QVBoxLayout()
+        grid = QGridLayout()
+        
+        grid.addWidget(QLabel("CJK (Chinese/Japanese/Korean) Limit:"), 0, 0)
+        self.cjk_input = QLineEdit(str(cjk_val))
+        grid.addWidget(self.cjk_input, 0, 1)
+        
+        grid.addWidget(QLabel("Latin (English/Numbers) Limit:"), 1, 0)
+        self.latin_input = QLineEdit(str(latin_val))
+        grid.addWidget(self.latin_input, 1, 1)
+        
+        layout.addLayout(grid)
+        btn_layout = QHBoxLayout()
+        self.btn_save = QPushButton("Save")
+        self.btn_save.clicked.connect(self.accept)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_layout.addStretch()
+        btn_layout.addWidget(self.btn_save)
+        btn_layout.addWidget(self.btn_cancel)
+        layout.addLayout(btn_layout)
+        self.setLayout(layout)
+
+    def get_values(self):
+        try:
+            return int(self.cjk_input.text()), int(self.latin_input.text())
+        except ValueError:
+            return None, None
+
+class FontSettingsDialog(QDialog):
+    """Dialog to set font sizes for UI, List, and Timeline."""
+    def __init__(self, ui_val, list_val, timeline_val, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Font Size Settings")
+        layout = QVBoxLayout()
+        grid = QGridLayout()
+        
+        grid.addWidget(QLabel("UI Font Size:"), 0, 0)
+        self.ui_input = QLineEdit(str(ui_val))
+        grid.addWidget(self.ui_input, 0, 1)
+        
+        grid.addWidget(QLabel("List View Font Size:"), 1, 0)
+        self.list_input = QLineEdit(str(list_val))
+        grid.addWidget(self.list_input, 1, 1)
+        
+        grid.addWidget(QLabel("Timeline Block Font Size:"), 2, 0)
+        self.timeline_input = QLineEdit(str(timeline_val))
+        grid.addWidget(self.timeline_input, 2, 1)
+        
+        layout.addLayout(grid)
+        btn_layout = QHBoxLayout()
+        self.btn_save = QPushButton("Save")
+        self.btn_save.clicked.connect(self.accept)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_layout.addStretch()
+        btn_layout.addWidget(self.btn_save)
+        btn_layout.addWidget(self.btn_cancel)
+        layout.addLayout(btn_layout)
+        self.setLayout(layout)
+
+    def get_values(self):
+        try:
+            return int(self.ui_input.text()), int(self.list_input.text()), int(self.timeline_input.text())
+        except ValueError:
+            return None, None, None
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -63,8 +135,14 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("SubEditor", "Configs")
         self.merge_with_space = self.settings.value("merge_with_space", True, type=bool)
         
-        # Max Chars Limit
-        self.max_chars_limit = int(self.settings.value("max_chars_limit", 20))
+        # Max Chars Limits (Dual Mode)
+        self.max_chars_latin = int(self.settings.value("max_chars_latin", 40))
+        self.max_chars_cjk = int(self.settings.value("max_chars_cjk", 20))
+        
+        # Font Sizes
+        self.ui_font_size = int(self.settings.value("ui_font_size", 10))
+        self.list_font_size = int(self.settings.value("list_font_size", 10))
+        self.timeline_font_size = int(self.settings.value("timeline_font_size", 11))
 
         # Data & State
         self.subtitles = [] 
@@ -192,7 +270,8 @@ class MainWindow(QMainWindow):
 
         # --- RIGHT PANEL: List View ---
         self.list_view = SubtitleListWidget()
-        self.list_view.set_max_chars_limit(self.max_chars_limit)
+        self.list_view.set_max_chars_limits(self.max_chars_latin, self.max_chars_cjk)
+        self.list_view.set_font_size(self.list_font_size)
         self.list_view.jump_to_time.connect(self.player.seek)
         self.list_view.selection_changed_from_list.connect(self.on_list_selection)
         self.list_view.text_edited.connect(self.on_list_text_edited)
@@ -301,6 +380,41 @@ class MainWindow(QMainWindow):
         
         # Restore UI State (Window size, etc.)
         self.restore_ui_state()
+        
+        # Apply fonts after all UI is ready
+        self.apply_ui_font()
+        
+        # Crash recovery logic
+        was_clean_exit = self.settings.value("clean_exit", True, type=bool)
+        if not was_clean_exit:
+            QTimer.singleShot(500, self.check_autosave_recovery)
+        
+        # Mark as not clean exit until closeEvent is called
+        self.settings.setValue("clean_exit", False)
+
+    def check_autosave_recovery(self):
+        """Checks if an auto-save file exists from a previous crash."""
+        temp_dir = os.path.join(os.getcwd(), "temp")
+        autosave_path = os.path.join(temp_dir, "autosave.sep")
+        
+        if os.path.exists(autosave_path):
+            reply = QMessageBox.question(
+                self, "Auto-Save Recovery",
+                "The application was not closed properly. Would you like to recover your unsaved work?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            
+            if reply == QMessageBox.StandardButton.Yes:
+                self.handle_file_open(autosave_path)
+                self.current_file_path = None
+                self.is_dirty = True
+                self.setWindowTitle("Sub Editor - Recovered Project *")
+            
+            # Clean up the file after decision
+            try:
+                os.remove(autosave_path)
+            except:
+                pass
 
     def restore_ui_state(self):
         """Restore window geometry and layout state."""
@@ -335,12 +449,46 @@ class MainWindow(QMainWindow):
             self.btn_toggle_list.setText("<<<")
 
     def closeEvent(self, event):
-        """Save UI state on exit."""
+        """Handle application close with unsaved changes check."""
+        if self.is_dirty and self.subtitles:
+            reply = QMessageBox.question(
+                self, "Unsaved Changes",
+                "You have unsaved changes. Would you like to save them before exiting?",
+                QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save
+            )
+
+            if reply == QMessageBox.StandardButton.Save:
+                self.save_file()
+                # If save_file fails or user cancels the save dialog inside save_file_as, 
+                # we should check again if it's still dirty
+                if self.is_dirty:
+                    event.ignore()
+                    return
+            elif reply == QMessageBox.StandardButton.Cancel:
+                event.ignore()
+                return
+            # If Discard, we just proceed to close
+
+        """Save UI state and clean up on exit."""
         self.settings.setValue("window_geometry", self.saveGeometry())
         self.settings.setValue("main_splitter_state", self.main_splitter.saveState())
         self.settings.setValue("v_splitter_state", self.v_splitter.saveState())
         self.settings.setValue("list_header_state", self.list_view.horizontalHeader().saveState())
         self.settings.setValue("list_view_visible", self.list_view.isVisible())
+        
+        # Mark as clean exit
+        self.settings.setValue("clean_exit", True)
+        
+        # Clean up auto-save on clean exit
+        temp_dir = os.path.join(os.getcwd(), "temp")
+        autosave_path = os.path.join(temp_dir, "autosave.sep")
+        if os.path.exists(autosave_path):
+            try:
+                os.remove(autosave_path)
+            except:
+                pass
+                
         super().closeEvent(event)
 
     def on_list_selection(self, index):
@@ -394,8 +542,8 @@ class MainWindow(QMainWindow):
             sub = self.subtitles[index]
             if sub.text != new_text:
                 sub.text = new_text
-                # Update length in list view (color check)
-                self.list_view.update_len_display(index, len(new_text))
+                # Update length in list view (color check based on text content)
+                self.list_view.update_len_display(index, new_text)
                 
                 self.timeline.update_items_scale() # Refresh visual text on timeline
                 self.commit_history()
@@ -437,8 +585,8 @@ class MainWindow(QMainWindow):
                      item = self.list_view.item(idx, 3) # Column 3 is Text
                      if item:
                          item.setText(text.replace('\n', ' '))
-                         # Update length column as well (and check color limit)
-                         self.list_view.update_len_display(idx, len(text))
+                         # Update length column with content-aware color logic
+                         self.list_view.update_len_display(idx, text)
                  except ValueError:
                      pass
 
@@ -659,13 +807,54 @@ class MainWindow(QMainWindow):
         self.merge_with_space = checked
         self.settings.setValue("merge_with_space", checked)
 
-    def prompt_max_chars(self):
-        val, ok = QInputDialog.getInt(self, "Max Characters", "Set max characters per line:", 
-                                      self.max_chars_limit, 1, 1000)
-        if ok:
-            self.max_chars_limit = val
-            self.settings.setValue("max_chars_limit", val)
-            self.list_view.set_max_chars_limit(val)
+    def apply_ui_font(self):
+        font = QApplication.font()
+        font.setPointSize(self.ui_font_size)
+        QApplication.instance().setFont(font)
+        
+        # Explicitly set font on the main window and all child widgets
+        self.setFont(font)
+        for widget in self.findChildren(QWidget):
+            # Skip list_view and timeline items as they have their own font logic
+            if widget == self.list_view:
+                continue
+            widget.setFont(font)
+        
+        # Ensure the edit field also gets it
+        if hasattr(self, 'edit_field'):
+            self.edit_field.setFont(font)
+
+    def show_max_chars_settings(self):
+        dialog = MaxCharsDialog(self.max_chars_cjk, self.max_chars_latin, self)
+        if dialog.exec():
+            cjk_val, latin_val = dialog.get_values()
+            if cjk_val is not None and latin_val is not None:
+                self.max_chars_cjk = cjk_val
+                self.max_chars_latin = latin_val
+                self.settings.setValue("max_chars_cjk", cjk_val)
+                self.settings.setValue("max_chars_latin", latin_val)
+                self.list_view.set_max_chars_limits(latin_val, cjk_val)
+
+    def show_font_settings(self):
+        dialog = FontSettingsDialog(self.ui_font_size, self.list_font_size, self.timeline_font_size, self)
+        if dialog.exec():
+            ui_val, list_val, timeline_val = dialog.get_values()
+            if ui_val is not None:
+                self.ui_font_size = ui_val
+                self.list_font_size = list_val
+                self.timeline_font_size = timeline_val
+                
+                # Save
+                self.settings.setValue("ui_font_size", ui_val)
+                self.settings.setValue("list_font_size", list_val)
+                self.settings.setValue("timeline_font_size", timeline_val)
+                
+                # Apply
+                self.apply_ui_font()
+                self.list_view.set_font_size(list_val)
+                for item in self.timeline.scene.items():
+                    if isinstance(item, SubtitleItem):
+                        item.set_font_size(timeline_val)
 
     def on_list_split(self, row, cursor_pos):
         """Splits a subtitle block pro-rata based on cursor position."""
@@ -939,10 +1128,16 @@ class MainWindow(QMainWindow):
         self.action_merge_space.triggered.connect(self.toggle_merge_space)
         options_menu.addAction(self.action_merge_space)
 
-        # Max Chars Setting
-        action_max_chars = QAction("Set Max Characters per Line...", self)
-        action_max_chars.triggered.connect(self.prompt_max_chars)
+        options_menu.addSeparator()
+
+        # Settings
+        action_max_chars = QAction("Set Character Limits...", self)
+        action_max_chars.triggered.connect(self.show_max_chars_settings)
         options_menu.addAction(action_max_chars)
+
+        action_font_settings = QAction("Set Font Sizes...", self)
+        action_font_settings.triggered.connect(self.show_font_settings)
+        options_menu.addAction(action_font_settings)
 
         options_menu.addSeparator()
 

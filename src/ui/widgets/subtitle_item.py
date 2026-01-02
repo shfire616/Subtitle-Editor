@@ -117,10 +117,8 @@ class SubtitleItem(QGraphicsRectItem):
         self.text_item.setDefaultTextColor(Qt.GlobalColor.white)
         self.text_item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)  # Let parent handle drag/resize
         self.text_item.setAcceptHoverEvents(False)  # Route hover to parent for cursor handling
-        font = self.text_item.font()
-        font.setPointSize(11) # Reduced from 15 to be less overwhelming
-        font.setBold(True)
-        self.text_item.setFont(font)
+        self.font_size = 11
+        self.refresh_font()
         self.text_item.document().setDocumentMargin(0)
         
         self.resizing_edge = None
@@ -134,6 +132,17 @@ class SubtitleItem(QGraphicsRectItem):
         self.overlay = None 
         
         self.refresh()
+
+    def set_font_size(self, size):
+        self.font_size = size
+        self.refresh_font()
+        self.update_text_scale(self.current_view_scale)
+
+    def refresh_font(self):
+        font = self.text_item.font()
+        font.setPointSize(self.font_size)
+        font.setBold(True)
+        self.text_item.setFont(font)
 
     def update_text_scale(self, view_scale_x):
         """Counteract view zoom on text and handle elision"""

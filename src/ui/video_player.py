@@ -1,9 +1,15 @@
 import sys
 import os
-import vlc
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFrame, QLabel, QSizePolicy
-from PyQt6.QtCore import pyqtSignal, QTimer, Qt, QRect
-from PyQt6.QtGui import QFont
+# Try to import vlc, but handle failure gracefully for GUI feedback
+try:
+    import vlc
+    VLC_AVAILABLE = True
+except ImportError:
+    VLC_AVAILABLE = False
+    
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFrame, QLabel, QSizePolicy, QMessageBox
+from PyQt6.QtCore import pyqtSignal, QTimer, Qt, QRect, QUrl
+from PyQt6.QtGui import QFont, QDesktopServices
 
 class VideoPlayer(QWidget):
     """
@@ -14,6 +20,10 @@ class VideoPlayer(QWidget):
     
     def __init__(self, parent=None):
         super().__init__(parent)
+        
+        # Check VLC Availability immediately
+        if not VLC_AVAILABLE:
+            QTimer.singleShot(0, self.show_vlc_error)
         
         # VLC needs a frame to draw into
         self.video_frame = QFrame(self)
@@ -58,21 +68,20 @@ class VideoPlayer(QWidget):
         # ------------------------
 
         # Initialize VLC
-        try:
-            self.instance = vlc.Instance()
-            self.player = self.instance.media_player_new()
-        except NameError:
-             # This can happen if libvlc is not found by python-vlc
-            print("="*60)
-            print("CRITICAL ERROR: VLC Media Player libraries not found.")
-            print("Please install VLC Media Player for your OS:")
-            print(" - Linux: sudo apt install vlc")
-            print(" - Windows/Mac: Install VLC from videolan.org")
-            print("="*60)
-            raise
-        except Exception as e:
-            print(f"Error initializing VLC: {e}")
-            raise
+        self.instance = None
+        self.player = None
+        
+        if VLC_AVAILABLE:
+            try:
+                self.instance = vlc.Instance()
+                self.player = self.instance.media_player_new()
+            except NameError:
+                 # This happens if 'import vlc' worked but libvlc dynamic library is missing
+                self.player = None
+                QTimer.singleShot(0, self.show_vlc_error)
+            except Exception as e:
+                print(f"Error initializing VLC: {e}")
+                
         self._video_size = None  # (w, h) from VLC for aspect calculations
         
         # Setup Timer to poll time
@@ -82,6 +91,24 @@ class VideoPlayer(QWidget):
         
         # Duration check
         self._duration = 0
+
+    def show_vlc_error(self):
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Icon.Critical)
+        msg.setWindowTitle("VLC Player Required")
+        msg.setText("VLC Media Player was not found on your system.")
+        msg.setInformativeText("This application requires VLC to play video.\n\nPlease install VLC and restart the application.")
+        
+        btn_download = msg.addButton("Download VLC", QMessageBox.ButtonRole.ActionRole)
+        msg.addButton(QMessageBox.StandardButton.Close)
+        
+        msg.exec()
+        
+        if msg.clickedButton() == btn_download:
+            QDesktopServices.openUrl(QUrl("https://www.videolan.org/vlc/"))
+            sys.exit(1) # Close app as it's unusable without player
+        else:
+            sys.exit(1)
 
     def resizeEvent(self, event):
         # Keep subtitle centered at bottom
@@ -99,6 +126,8 @@ class VideoPlayer(QWidget):
             self._update_subtitle_geometry()
 
     def load_video(self, file_path):
+        if not self.player: return
+        
         if os.path.exists(file_path):
             media = self.instance.media_new(file_path)
             # Disable VLC internal subtitles (track -1)
@@ -136,20 +165,24 @@ class VideoPlayer(QWidget):
             self.timer.start()
 
     def toggle_pause(self):
+        if not self.player: return
         if self.player.is_playing():
             self.player.pause()
         else:
             self.player.play()
 
     def seek(self, seconds):
+        if not self.player: return
         if self.player.is_seekable():
             # VLC uses milliseconds
             self.player.set_time(int(seconds * 1000))
 
     def set_speed(self, speed):
+        if not self.player: return
         self.player.set_rate(speed)
 
     def _update_ui(self):
+        if not self.player: return
         if self.player.is_playing():
             # Get time in ms and convert to seconds
             t = self.player.get_time()
