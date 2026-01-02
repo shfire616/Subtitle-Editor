@@ -1139,13 +1139,6 @@ class MainWindow(QMainWindow):
         action_font_settings.triggered.connect(self.show_font_settings)
         options_menu.addAction(action_font_settings)
 
-        options_menu.addSeparator()
-
-        # Auto-Format Text
-        action_auto_format = QAction("Auto-Format Text (Remove Spaces)", self)
-        action_auto_format.triggered.connect(self.perform_auto_format)
-        options_menu.addAction(action_auto_format)
-
     def show_about(self):
         QMessageBox.about(self, "About Sub Editor", 
                           f"Sub Editor v{VERSION}\n"
@@ -1158,27 +1151,30 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Help - Shortcuts & Controls", 
                                 "Keyboard Shortcuts:\n"
                                 "-------------------\n"
-                                "Space: Play/Pause\n"
-                                "S: Split Subtitle (at playhead)\n"
-                                "D: Add Blank Subtitle\n"
+                                "Space: Play/Pause (when not editing text)\n"
+                                "S: Toggle Split Mode (Timeline)\n"
+                                "D: Add Blank Subtitle at playhead\n"
                                 "Ctrl/Cmd + M: Merge Selected Subtitles\n"
                                 "Ctrl/Cmd + F: Find & Replace\n"
                                 "Ctrl/Cmd + Z / Y: Undo / Redo\n"
                                 "Ctrl/Cmd + = / - : Zoom In / Out\n"
                                 "Ctrl/Cmd + A: Select All Blocks\n"
-                                "Ctrl/Cmd + K: Select Blocks Before Playhead\n"
-                                "Ctrl/Cmd + L: Select Blocks After Playhead\n"
                                 "T: Toggle List View Visibility\n"
                                 "K / L: Nudge Playback Speed (-/+ 0.25x)\n"
                                 "Delete / Backspace: Delete Selected Blocks\n\n"
-                                "Mouse Interactions:\n"
+                                "List View Smart Editing (While Editing Text):\n"
+                                "--------------------------------------------\n"
+                                "Enter: Split block pro-rata at cursor position\n"
+                                "Backspace (at start): Merge with previous block\n"
+                                "Delete (at end): Merge with next block\n\n"
+                                "Mouse & Navigation:\n"
                                 "------------------\n"
+                                "List Single-click Text: Enter edit mode\n"
+                                "List Single-click Other: Select row & jump playhead\n"
+                                "List Arrow Keys: Navigate rows & jump playhead\n"
                                 "Timeline Left-click: Scrub playhead\n"
-                                "Timeline Right-click: Snap nearest block edge to click\n"
-                                "Timeline Ctrl/Cmd + Wheel: Zoom X-axis\n"
-                                "List Double-click Time: Edit Start/End values\n"
-                                "List Double-click Text: Edit text (Selects word)\n"
-                                "List Triple-click Text: Edit text (Selects all)")
+                                "Timeline Right-click: Arctime-style snap edge to click\n"
+                                "Timeline Ctrl/Cmd + Wheel: Zoom X-axis")
 
     def open_file_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(

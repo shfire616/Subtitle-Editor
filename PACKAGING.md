@@ -17,17 +17,21 @@ This guide explains how to package **Sub Editor** into a standalone executable f
 This is the recommended method for development and testing. It creates a directory containing the executable and all dependencies.
 
 ### Linux / macOS
+For macOS, convert `assets/icon.png` to `assets/icon.icns` first.
 ```bash
 pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" \
+    --icon "assets/icon.icns" \
     --hidden-import "PyQt6" \
     --hidden-import "vlc" \
     --hidden-import "ffmpeg" \
     src/main.py
 ```
+*Note: For Linux, you can remove the `--icon` flag or point it to the png, but usually the desktop entry handles the icon.*
 
 ### Windows (PowerShell)
 ```powershell
 pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" `
+    --icon "assets/icon.ico" `
     --hidden-import "PyQt6" `
     --hidden-import "vlc" `
     --hidden-import "ffmpeg" `
