@@ -76,8 +76,6 @@ jobs:
           codesign --force --deep --sign - "dist/Sub Editor.app"
 
       - name: Build with PyInstaller (Linux)
-
-      - name: Build with PyInstaller (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: |
           pyinstaller --noconfirm --onefile --windowed --name "SubEditor-Linux" --hidden-import "PyQt6" --hidden-import "vlc" --hidden-import "ffmpeg" src/main.py
