@@ -20,3 +20,4 @@ dist/
 
 # Local project files
 assets/waveform_cache/
+.git-rewrite/
