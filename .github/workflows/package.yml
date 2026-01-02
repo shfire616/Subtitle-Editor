@@ -1,0 +1,77 @@
+name: Package Application
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch: # Allows manual trigger
+
+jobs:
+  build:
+    name: Build for ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            executable_name: SubEditor-Win.exe
+            asset_name: sub-editor-windows
+          - os: macos-latest
+            executable_name: Sub Editor.app
+            asset_name: sub-editor-macos
+          - os: ubuntu-latest
+            executable_name: SubEditor-Linux
+            asset_name: sub-editor-linux
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Prepare MacOS Icon
+        if: matrix.os == 'macos-latest'
+        run: |
+          mkdir -p assets/icon.iconset
+          sips -z 16 16     assets/icon_v1_blue.png --out assets/icon.iconset/icon_16x16.png
+          sips -z 32 32     assets/icon_v1_blue.png --out assets/icon.iconset/icon_16x16@2x.png
+          sips -z 32 32     assets/icon_v1_blue.png --out assets/icon.iconset/icon_32x32.png
+          sips -z 64 64     assets/icon_v1_blue.png --out assets/icon.iconset/icon_32x32@2x.png
+          sips -z 128 128   assets/icon_v1_blue.png --out assets/icon.iconset/icon_128x128.png
+          sips -z 256 256   assets/icon_v1_blue.png --out assets/icon.iconset/icon_128x128@2x.png
+          sips -z 256 256   assets/icon_v1_blue.png --out assets/icon.iconset/icon_256x256.png
+          sips -z 512 512   assets/icon_v1_blue.png --out assets/icon.iconset/icon_256x256@2x.png
+          sips -z 512 512   assets/icon_v1_blue.png --out assets/icon.iconset/icon_512x512.png
+          sips -z 1024 1024 assets/icon_v1_blue.png --out assets/icon.iconset/icon_512x512@2x.png
+          iconutil -c icns assets/icon.iconset
+          mv assets/icon.icns assets/icon_blue.icns
+
+      - name: Build with PyInstaller (Windows)
+        if: matrix.os == 'windows-latest'
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "SubEditor-Win" --icon "assets/icon_blue.ico" --hidden-import "PyQt6" --hidden-import "vlc" --hidden-import "ffmpeg" src/main.py
+
+      - name: Build with PyInstaller (macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_blue.icns" --hidden-import "PyQt6" --hidden-import "vlc" --hidden-import "ffmpeg" src/main.py
+
+      - name: Build with PyInstaller (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "SubEditor-Linux" --hidden-import "PyQt6" --hidden-import "vlc" --hidden-import "ffmpeg" src/main.py
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: dist/
