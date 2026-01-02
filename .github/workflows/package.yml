@@ -64,7 +64,13 @@ jobs:
       - name: Build with PyInstaller (macOS)
         if: matrix.os == 'macos-latest'
         run: |
-          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_blue.icns" --hidden-import "PyQt6" --hidden-import "vlc" --hidden-import "ffmpeg" src/main.py
+          pyinstaller --noconfirm --onedir --windowed \
+            --name "Sub Editor" \
+            --icon "assets/icon_blue.icns" \
+            --collect-all PyQt6 \
+            --hidden-import "vlc" \
+            --hidden-import "ffmpeg" \
+            src/main.py
 
       - name: Build with PyInstaller (Linux)
         if: matrix.os == 'ubuntu-latest'
