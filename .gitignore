@@ -1,9 +1,11 @@
-# Temporary files
-temp/
-*.log
-.gemini/
+# --- Sub Editor Ignore Rules ---
 
-# Python
+# Project specific temporary files
+temp/
+autosave.sep
+*.log
+
+# Python environment & cache
 __pycache__/
 *.py[cod]
 *$py.class
@@ -11,13 +13,28 @@ venv/
 .env
 .venv
 env/
+
+# Packaging (PyInstaller)
 build/
 dist/
+*.spec
 *.egg-info/
 
-# macOS
-.DS_Store
+# IDEs & Editors
+.vscode/
+.idea/
+*.swp
+*.swo
 
-# Local project files
-assets/waveform_cache/
+# OS specific files
+.DS_Store
+Thumbs.db
+
+# Git maintenance leftovers
 .git-rewrite/
+
+# Gemini Context
+.gemini/
+
+# Assets cache (if any)
+assets/waveform_cache/
