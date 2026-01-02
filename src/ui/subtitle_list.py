@@ -8,9 +8,12 @@ import time
 class SmartLineEdit(QLineEdit):
     """
     QLineEdit that handles 'Triple Click' behavior when opened via Double Click.
-    If a click arrives very shortly after creation, it assumes it's the 3rd click
-    of a triple-click sequence and Selects All.
+    Also handles special keys for Splitting (Enter) and Merging (Backspace/Delete).
     """
+    split_needed = pyqtSignal(int)  # Emits cursor position
+    merge_needed = pyqtSignal()     # Emits request to merge with previous
+    merge_next_needed = pyqtSignal() # Emits request to merge with next
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.entry_time = time.time()
@@ -27,9 +30,43 @@ class SmartLineEdit(QLineEdit):
         else:
             super().mousePressEvent(event)
 
+    def keyPressEvent(self, event):
+        # Split on Enter
+        if event.key() == Qt.Key.Key_Return or event.key() == Qt.Key.Key_Enter:
+            self.split_needed.emit(self.cursorPosition())
+            return
+
+        # Merge with previous on Backspace at start
+        if event.key() == Qt.Key.Key_Backspace:
+            if self.cursorPosition() == 0 and not self.hasSelectedText():
+                self.merge_needed.emit()
+                return
+
+        # Merge with next on Delete at end
+        if event.key() == Qt.Key.Key_Delete:
+            if self.cursorPosition() == len(self.text()) and not self.hasSelectedText():
+                self.merge_next_needed.emit()
+                return
+
+        super().keyPressEvent(event)
+
 class SubtitleDelegate(QStyledItemDelegate):
     def createEditor(self, parent, option, index):
         editor = SmartLineEdit(parent)
+        
+        # Connect custom signals to parent view
+        # We assume self.parent() is the SubtitleListWidget
+        if isinstance(self.parent(), SubtitleListWidget):
+            editor.split_needed.connect(
+                lambda pos: self.parent().handle_split_request(index.row(), pos)
+            )
+            editor.merge_needed.connect(
+                lambda: self.parent().handle_merge_request(index.row())
+            )
+            editor.merge_next_needed.connect(
+                lambda: self.parent().handle_merge_next_request(index.row())
+            )
+            
         return editor
 
     def setEditorData(self, editor, index):
@@ -82,6 +119,11 @@ class SubtitleListWidget(QTableWidget):
     selection_changed_from_list = pyqtSignal(int) # Emits subtitle index (0-based)
     text_edited = pyqtSignal(int, str)    # Emits (index, new_text)
     time_edited = pyqtSignal(int, str, float) # Emits (index, "start"|"end", new_seconds)
+    
+    # New Signals
+    split_requested = pyqtSignal(int, int) # (row, cursor_pos)
+    merge_requested = pyqtSignal(int)      # (row)
+    merge_next_requested = pyqtSignal(int) # (row)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -117,8 +159,40 @@ class SubtitleListWidget(QTableWidget):
         self.itemSelectionChanged.connect(self.on_selection_changed)
         self.itemChanged.connect(self.on_item_changed)
         
+        # Interaction behavior
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.itemClicked.connect(self.on_item_clicked)
+        self.itemDoubleClicked.connect(self.on_item_double_clicked)
+        
         self._is_updating = False
         self.max_chars_limit = 20
+
+    def on_item_clicked(self, item):
+        """Jump playhead on any click; edit only if text column."""
+        row = item.row()
+        # Jump playhead
+        time_item = self.item(row, 1)
+        if time_item:
+            seconds = SubtitleParser.time_to_seconds(time_item.text())
+            if seconds is not None:
+                self.jump_to_time.emit(seconds)
+        
+        # Enter edit mode only if clicking Text column (3)
+        if item.column() == 3:
+            self.editItem(item)
+
+    def on_item_double_clicked(self, item):
+        """Allow editing times on double click."""
+        if item.column() in [1, 2]:
+            self.editItem(item)
+
+    def keyPressEvent(self, event):
+        # If Space is pressed while not in edit mode, ignore it so it 
+        # triggers play/pause in MainWindow
+        if event.key() == Qt.Key.Key_Space:
+            event.ignore()
+            return
+        super().keyPressEvent(event)
 
     def set_max_chars_limit(self, limit):
         self.max_chars_limit = limit
@@ -227,3 +301,12 @@ class SubtitleListWidget(QTableWidget):
             # Ensure visible
             self.scrollToItem(self.item(index, 0))
             self._is_updating = False
+
+    def handle_split_request(self, row, cursor_pos):
+        self.split_requested.emit(row, cursor_pos)
+
+    def handle_merge_request(self, row):
+        self.merge_requested.emit(row)
+
+    def handle_merge_next_request(self, row):
+        self.merge_next_requested.emit(row)

@@ -42,7 +42,14 @@ python src/main.py
 
 ## Usage (Quick Guide)
 - Drag & drop a video file into the window. The app auto-extracts audio waveform and loads a matching `.srt` if present.
-- Edit subtitle text via the input box below the video; selections sync with timeline blocks.
+- Edit subtitle text via the input box below the video or directly in the List View.
+- **List View Editing**: 
+  - Left-click text to edit.
+  - Arrow keys navigate and jump playhead.
+  - Space toggles Play/Pause (when not editing).
+  - Press `Enter` in a text block to split it pro-rata based on cursor position.
+  - Press `Backspace` at the start of a block to merge with the previous one.
+  - Press `Delete` at the end of a block to merge with the next one.
 - Right-click on the timeline for Arctime-style snapping; drag edges to trim; drag blocks to move; rubber-band select with Shift + drag.
 - Split: press `S` to enter split mode (locked to playhead), then click the overlay to split at the chosen character.
 - Merge: select 2+ blocks and use Cmd/Ctrl+M to merge.

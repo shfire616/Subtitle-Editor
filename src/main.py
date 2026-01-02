@@ -26,7 +26,7 @@ from core.history_manager import HistoryManager
 from utils.text_formatter import auto_format_text
 from utils.system import setup_environment, resource_path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 COPYRIGHT = "Copyright © 2025 William Tam"
 
 class NoDragSplitterHandle(QSplitterHandle):
@@ -197,6 +197,9 @@ class MainWindow(QMainWindow):
         self.list_view.selection_changed_from_list.connect(self.on_list_selection)
         self.list_view.text_edited.connect(self.on_list_text_edited)
         self.list_view.time_edited.connect(self.on_list_time_edited)
+        self.list_view.split_requested.connect(self.on_list_split)
+        self.list_view.merge_requested.connect(self.on_list_merge)
+        self.list_view.merge_next_requested.connect(self.on_list_merge_next)
         
         self.main_splitter.addWidget(self.list_view)
         
@@ -663,6 +666,107 @@ class MainWindow(QMainWindow):
             self.max_chars_limit = val
             self.settings.setValue("max_chars_limit", val)
             self.list_view.set_max_chars_limit(val)
+
+    def on_list_split(self, row, cursor_pos):
+        """Splits a subtitle block pro-rata based on cursor position."""
+        if 0 <= row < len(self.subtitles):
+            target_sub = self.subtitles[row]
+            full_text = target_sub.text
+            total_chars = len(full_text)
+            
+            if total_chars == 0 or cursor_pos <= 0 or cursor_pos >= total_chars:
+                return
+
+            # Pro-rata time calculation
+            duration = target_sub.end_time - target_sub.start_time
+            ratio = cursor_pos / total_chars
+            split_time = target_sub.start_time + (duration * ratio)
+            
+            text_part1 = full_text[:cursor_pos]
+            text_part2 = full_text[cursor_pos:]
+            original_end = target_sub.end_time
+            
+            # Update Current
+            target_sub.end_time = split_time
+            target_sub.text = text_part1.rstrip()
+            
+            # Create New
+            new_sub = Subtitle(
+                index=len(self.subtitles) + 1,
+                start_time=split_time,
+                end_time=original_end,
+                text=text_part2.lstrip()
+            )
+            
+            self.subtitles.insert(row + 1, new_sub)
+            
+            # Re-index
+            for i, s in enumerate(self.subtitles, 1):
+                s.index = i
+            
+            self.timeline.set_subtitles(self.subtitles)
+            self.commit_history()
+            
+            # Select the new block and focus it
+            self.list_view.select_row_by_index(row + 1)
+            self.list_view.editItem(self.list_view.item(row + 1, 3))
+
+    def on_list_merge(self, row):
+        """Merges the current block with the previous one."""
+        if 0 < row < len(self.subtitles):
+            prev_sub = self.subtitles[row - 1]
+            curr_sub = self.subtitles[row]
+            
+            # Combine text
+            separator = " " if self.merge_with_space else ""
+            prev_sub.text = (prev_sub.text.rstrip() + separator + curr_sub.text.lstrip()).strip()
+            
+            # Extend time
+            prev_sub.end_time = curr_sub.end_time
+            
+            # Remove current
+            self.subtitles.pop(row)
+            
+            # Re-index
+            for i, s in enumerate(self.subtitles, 1):
+                s.index = i
+                
+            self.timeline.set_subtitles(self.subtitles)
+            self.commit_history()
+            
+            # Select the merged block and set cursor at the join point
+            self.list_view.select_row_by_index(row - 1)
+            self.list_view.editItem(self.list_view.item(row - 1, 3))
+            # Note: Setting cursor position inside the QLineEdit after editItem 
+            # is complex because the editor is created asynchronously. 
+            # For now, it will open the editor.
+
+    def on_list_merge_next(self, row):
+        """Merges the current block with the next one."""
+        if 0 <= row < len(self.subtitles) - 1:
+            curr_sub = self.subtitles[row]
+            next_sub = self.subtitles[row + 1]
+            
+            # Combine text
+            separator = " " if self.merge_with_space else ""
+            curr_sub.text = (curr_sub.text.rstrip() + separator + next_sub.text.lstrip()).strip()
+            
+            # Extend time to cover next block
+            curr_sub.end_time = next_sub.end_time
+            
+            # Remove next block
+            self.subtitles.pop(row + 1)
+            
+            # Re-index
+            for i, s in enumerate(self.subtitles, 1):
+                s.index = i
+                
+            self.timeline.set_subtitles(self.subtitles)
+            self.commit_history()
+            
+            # Select the merged block and focus
+            self.list_view.select_row_by_index(row)
+            self.list_view.editItem(self.list_view.item(row, 3))
 
     def perform_split(self, item, char_index):
         target_sub = item.subtitle
