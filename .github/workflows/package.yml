@@ -71,6 +71,11 @@ jobs:
             --hidden-import "vlc" \
             --hidden-import "ffmpeg" \
             src/main.py
+          
+          # Explicitly sign the bundle to satisfy Apple Silicon requirements
+          codesign --force --deep --sign - "dist/Sub Editor.app"
+
+      - name: Build with PyInstaller (Linux)
 
       - name: Build with PyInstaller (Linux)
         if: matrix.os == 'ubuntu-latest'
