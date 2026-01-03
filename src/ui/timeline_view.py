@@ -57,7 +57,8 @@ class TimelineView(QGraphicsView):
 
     def set_waveform_data(self, sample_rate, data, duration):
         """
-        Draw the waveform as a single Path for performance.
+        Draw the waveform as multiple segmented Paths for performance.
+        Chunking prevents the rasterizer from choking on a single 1M+ point path.
         """
         self.scene.clear()
         self.waveform_data = data
@@ -71,22 +72,53 @@ class TimelineView(QGraphicsView):
         pen.setWidth(1)
         pen.setCosmetic(True) # Ensure lines remain sharp
         
-        path = QPainterPath()
-        
         # Shift waveform down to Y=50 (center)
         wave_center_y = 50 
         
-        x = 0
-        for min_val, max_val in data:
-            y_top = wave_center_y + (max_val / 32768) * 40
-            y_bottom = wave_center_y + (min_val / 32768) * 40
-            path.moveTo(x, y_bottom)
-            path.lineTo(x, y_top)
-            x += 1
+        # Chunking Strategy
+        # With spp=100, a 1-hour video has ~1.7M points.
+        # A single Path is too heavy. We split into chunks.
+        # 2000 points = 2000 pixels width at zoom 1.0.
+        CHUNK_SIZE = 2000 
+        total_points = len(data)
+        
+        current_x = 0
+        
+        # We iterate in chunks
+        for start_idx in range(0, total_points, CHUNK_SIZE):
+            end_idx = min(start_idx + CHUNK_SIZE, total_points)
+            chunk_data = data[start_idx:end_idx]
             
-        self.scene.addPath(path, pen)
+            path = QPainterPath()
+            # The first point of the chunk needs a moveTo
+            # We can calculate absolute x based on index
             
-        self.scene.setSceneRect(0, -100, x, 200) # Scene height 200 (-100 to 100)
+            # Optimization: use local variables inside loop
+            # x is absolute position
+            x_offset = current_x 
+            
+            # Optimization: Pre-calculate Y values if possible, 
+            # but standard Python loop is the bottleneck here regardless.
+            # We just ensure we don't make one giant path.
+            
+            first = True
+            for min_val, max_val in chunk_data:
+                y_top = wave_center_y + (max_val / 32768) * 40
+                y_bottom = wave_center_y + (min_val / 32768) * 40
+                
+                if first:
+                    path.moveTo(x_offset, y_bottom)
+                    first = False
+                else:
+                    path.moveTo(x_offset, y_bottom) # Visual style: separate bars
+                
+                path.lineTo(x_offset, y_top)
+                x_offset += 1
+            
+            self.scene.addPath(path, pen)
+            current_x = x_offset
+            
+        self.scene.setSceneRect(0, -100, current_x, 200) # Scene height 200 (-100 to 100)
         self.zoom_level = 1.0
         self.resetTransform()
 
@@ -470,12 +502,19 @@ class TimelineView(QGraphicsView):
         end_x = scene_rect.right()
         
         pixels_per_sec = len(self.waveform_data) / self.duration_seconds
+        view_scale_x = self.transform().m11()
+        if view_scale_x <= 0: view_scale_x = 1.0
         
-        # Interval Logic
-        if pixels_per_sec > 100: step = 0.5
-        elif pixels_per_sec > 50: step = 1.0
-        elif pixels_per_sec > 10: step = 5.0
-        else: step = 10.0
+        visual_pps = pixels_per_sec * view_scale_x
+        
+        # Interval Logic based on Visual Density
+        if visual_pps > 300: step = 0.1
+        elif visual_pps > 150: step = 0.5
+        elif visual_pps > 80: step = 1.0
+        elif visual_pps > 40: step = 5.0
+        elif visual_pps > 20: step = 10.0
+        elif visual_pps > 5: step = 30.0
+        else: step = 60.0
             
         start_time = max(0, start_x / pixels_per_sec)
         end_time = end_x / pixels_per_sec

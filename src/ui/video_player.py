@@ -1,48 +1,26 @@
-import sys
 import os
-# Try to import vlc, but handle failure gracefully for GUI feedback
-try:
-    import vlc
-    VLC_AVAILABLE = True
-except ImportError:
-    VLC_AVAILABLE = False
-    
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFrame, QLabel, QSizePolicy, QMessageBox
-from PyQt6.QtCore import pyqtSignal, QTimer, Qt, QRect, QUrl
-from PyQt6.QtGui import QFont, QDesktopServices
+import sys
+import time
 
-class VideoPlayer(QWidget):
-    """
-    A PyQt6 widget that embeds the VLC player with a custom subtitle overlay.
-    """
-    pos_changed = pyqtSignal(float)  # Emits current time in seconds
-    duration_changed = pyqtSignal(float)
-    
+import vlc
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QMessageBox
+from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QPoint
+from PyQt6.QtGui import QFont
+
+
+class SubtitleOverlay(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         
-        # Check VLC Availability immediately
-        if not VLC_AVAILABLE:
-            QTimer.singleShot(0, self.show_vlc_error)
-        
-        # VLC needs a frame to draw into
-        self.video_frame = QFrame(self)
-        self.video_frame.setStyleSheet("background-color: black;")
-        
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.video_frame)
-
-        # --- Subtitle Overlay ---
-        # Make it a child of 'self' (the wrapper), not 'video_frame'
-        # This prevents VLC from overwriting it on some platforms
-        self.subtitle_label = QLabel(self)
-        self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.subtitle_label.setWordWrap(False)
-        self.subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.subtitle_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        # Style: White text, black outline/shadow look via background
-        self.subtitle_label.setStyleSheet("""
+        self.label = QLabel(self)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setWordWrap(True)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        self.label.setStyleSheet("""
             QLabel {
                 color: white;
                 background-color: rgba(0, 0, 0, 0.6);
@@ -50,231 +28,335 @@ class VideoPlayer(QWidget):
                 padding: 4px 10px;
             }
         """)
-        self.subtitle_label.setWordWrap(True)
+
+    def set_text(self, text, font_size, font_weight, font_family):
+        if not text:
+            self.hide()
+            return
+        font = QFont(font_family)
+        font.setPixelSize(font_size)
+        font.setWeight(font_weight)
+        self.label.setFont(font)
+        self.label.setText(text)
+        self.label.adjustSize()
+        self.resize(self.label.size())
+
+
+class VideoPlayer(QWidget):
+    pos_changed = pyqtSignal(float)
+    duration_changed = pyqtSignal(float)
+    drift_measured = pyqtSignal(int)
+    drift_failed = pyqtSignal(str)
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(0, 0, 0, 0)
         
-        # Use system/application font instead of hardcoded Arial
-        font = self.font() 
+        # --- Video surface ---
+        self.video_container = QFrame(self)
+        self.video_container.setStyleSheet("background-color: black;")
+        self.video_container.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.video_container.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
+        self.layout.addWidget(self.video_container)
+        
+        # Subtitle overlay
+        self.subtitle_overlay = SubtitleOverlay(self)
+        
+        # State
+        self._current_text = ""
+        self._cached_pos = 0.0
+        self._playback_rate = 1.0
+        self._duration_ms = 0
+        self._last_seek_ms = 0
+        self._pre_roll_active = False
+        self._pre_roll_target_ms = 0
+        self._pre_roll_end_ts = 0.0
+        self.pre_roll_base_ms = int(os.environ.get("SUBEDITOR_PRE_ROLL_MS", "300"))
+        self.pre_roll_timeout_ms = int(os.environ.get("SUBEDITOR_PRE_ROLL_TIMEOUT_MS", "1500"))
+        self._drift_active = False
+        self._drift_target_ms = 0
+        self._drift_timeout_ts = 0.0
+        self._drift_auto_pause = True
+        self._drift_start_ts = 0.0
+        self._drift_start_ms = 0
+        self._drift_expected_ms = 0.0
+        
+        # Font settings
+        font = self.font()
         font.setWeight(QFont.Weight.Bold)
-        # Increased base size from 24 -> 36 to address "too small" complaint
-        base_size = 36 
-        font.setPixelSize(base_size)
-        
-        self.subtitle_label.setFont(font)
         self._base_font_family = font.family()
         self._base_font_weight = font.weight()
-        self._base_font_ratio = base_size / 720  # scale font size with video height
-        self.subtitle_label.hide() # Hidden by default
-        self.subtitle_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) # Click through
-        # ------------------------
-
-        # Initialize VLC
+        self._base_size = 36
+        self._base_font_ratio = self._base_size / 720
+        
+        # VLC backend
         self.instance = None
         self.player = None
+        try:
+            self.instance = vlc.Instance()
+            self.player = self.instance.media_player_new()
+        except Exception as e:
+            QMessageBox.critical(self, "VLC Error", f"Failed to init VLC: {e}")
         
-        if VLC_AVAILABLE:
-            try:
-                self.instance = vlc.Instance()
-                self.player = self.instance.media_player_new()
-            except NameError:
-                 # This happens if 'import vlc' worked but libvlc dynamic library is missing
-                self.player = None
-                QTimer.singleShot(0, self.show_vlc_error)
-            except Exception as e:
-                print(f"Error initializing VLC: {e}")
-                
-        self._video_size = None  # (w, h) from VLC for aspect calculations
-        
-        # Setup Timer to poll time
-        self.timer = QTimer(self)
-        self.timer.setInterval(16) # ~60fps for smoother playhead/sub updates
-        self.timer.timeout.connect(self._update_ui)
-        
-        # Duration check
-        self._duration = 0
+        # Poller for playhead/duration sync
+        self.poll_timer = QTimer(self)
+        self.poll_timer.setInterval(20)  # tighter updates for playhead
+        self.poll_timer.timeout.connect(self._poll_status)
+        self.poll_timer.start()
 
-    def show_vlc_error(self):
-        msg = QMessageBox(self)
-        msg.setIcon(QMessageBox.Icon.Critical)
-        msg.setWindowTitle("VLC Player Required")
-        msg.setText("VLC Media Player was not found on your system.")
-        msg.setInformativeText("This application requires VLC to play video.\n\nPlease install VLC and restart the application.")
-        
-        btn_download = msg.addButton("Download VLC", QMessageBox.ButtonRole.ActionRole)
-        msg.addButton(QMessageBox.StandardButton.Close)
-        
-        msg.exec()
-        
-        if msg.clickedButton() == btn_download:
-            QDesktopServices.openUrl(QUrl("https://www.videolan.org/vlc/"))
-            sys.exit(1) # Close app as it's unusable without player
-        else:
-            sys.exit(1)
+        # UI refresh timer for overlay geometry
+        self.ui_timer = QTimer(self)
+        self.ui_timer.setInterval(33)
+        self.ui_timer.timeout.connect(self._update_overlay_geometry)
+        self.ui_timer.start()
 
-    def resizeEvent(self, event):
-        # Keep subtitle centered at bottom
-        if hasattr(self, 'subtitle_label'):
-            self._update_subtitle_geometry()
-        super().resizeEvent(event)
-
-    def set_subtitle_text(self, text):
-        if not text:
-            self.subtitle_label.hide()
-        else:
-            self.subtitle_label.setText(text)
-            self.subtitle_label.show()
-            self.subtitle_label.raise_() # Ensure on top
-            self._update_subtitle_geometry()
+    def _poll_status(self):
+        if not self.player:
+            return
+        try:
+            raw_ms = self.player.get_time()
+            if raw_ms is not None and raw_ms >= 0:
+                ms = raw_ms
+                if ms != int(self._cached_pos * 1000):
+                    self._cached_pos = ms / 1000.0
+                    self.pos_changed.emit(self._cached_pos)
+                self._check_pre_roll(ms)
+                self._check_drift(ms)
+            else:
+                self._check_drift_timeout()
+            dur = self.player.get_length()
+            if dur and dur > 0 and dur != self._duration_ms:
+                self._duration_ms = dur
+                self.duration_changed.emit(dur / 1000.0)
+        except Exception:
+            self._check_drift_timeout()
 
     def load_video(self, file_path):
-        if not self.player: return
-        
-        if os.path.exists(file_path):
+        if not self.player or not os.path.exists(file_path):
+            return
+        try:
             media = self.instance.media_new(file_path)
-            # Disable VLC internal subtitles (track -1)
-            media.add_option(":no-sub-autodetect-file") 
+            media.add_option(":no-sub-autodetect-file")
             self.player.set_media(media)
-            self.player.video_set_spu(-1) 
             
-            # Embed VLC into Qt Frame
+            wid = int(self.video_container.winId())
             if sys.platform.startswith('linux'):
-                self.player.set_xwindow(int(self.video_frame.winId()))
+                self.player.set_xwindow(wid)
             elif sys.platform == "win32":
-                self.player.set_hwnd(int(self.video_frame.winId()))
+                self.player.set_hwnd(wid)
             elif sys.platform == "darwin":
-                try:
-                    import ctypes
-                    nsview = int(self.video_frame.winId())
-                    self.player.set_nsobject(nsview)
-                except Exception as e:
-                    print(f"Error embedding VLC on macOS: {e}")
-
-            self.player.play()
-            
-            # Disable auto-play logic:
-            # 1. Mute initially so we don't hear a split-second of audio
+                self.player.set_nsobject(wid)
+            # Start then pause to render first frame without audio pop
             self.player.audio_set_mute(True)
-            
-            # 2. Define a callback to freeze it
-            def freeze_on_first_frame():
-                self.player.set_pause(1) # Force pause (don't toggle)
-                self.player.audio_set_mute(False) # Unmute
-                
-            # 3. Wait slightly for VLC to render the first frame, then freeze
-            QTimer.singleShot(100, freeze_on_first_frame)
-            
-            self.timer.start()
-
-    def toggle_pause(self):
-        if not self.player: return
-        if self.player.is_playing():
-            self.player.pause()
-        else:
             self.player.play()
-
-    def seek(self, seconds):
-        if not self.player: return
-        if self.player.is_seekable():
-            # VLC uses milliseconds
-            self.player.set_time(int(seconds * 1000))
-
-    def set_speed(self, speed):
-        if not self.player: return
-        self.player.set_rate(speed)
-
-    def _update_ui(self):
-        if not self.player: return
-        if self.player.is_playing():
-            # Get time in ms and convert to seconds
-            t = self.player.get_time()
-            if t >= 0:
-                self.pos_changed.emit(t / 1000.0)
-            
-            # Check duration if not set
-            if self._duration == 0:
-                d = self.player.get_length()
-                if d > 0:
-                    self._duration = d / 1000.0
-                    self.duration_changed.emit(self._duration)
-
-            # Update cached video size (for aspect ratio)
-            if self._video_size is None:
+            def freeze():
                 try:
-                    size = self.player.video_get_size(0)
-                    if size and size[0] > 0 and size[1] > 0:
-                        self._video_size = size
+                    self.player.set_pause(1)
+                    self.player.set_time(0)
+                    self.player.audio_set_mute(False)
                 except Exception:
                     pass
-        # Keep subtitle aligned on resize/size changes
-        if self.subtitle_label.isVisible():
-            self._update_subtitle_geometry()
+            QTimer.singleShot(150, freeze)
+        except Exception as e:
+            QMessageBox.critical(self, "VLC Error", f"Failed to load video: {e}")
 
-    def closeEvent(self, event):
-        self.player.stop()
-        super().closeEvent(event)
+    def toggle_pause(self):
+        if not self.player:
+            return
+        try:
+            if self.player.is_playing():
+                self.player.pause()
+                self._pre_roll_active = False
+                try:
+                    current = self.player.get_time()
+                    if current is not None and current >= 0:
+                        self._last_seek_ms = current
+                except Exception:
+                    pass
+            else:
+                target = self._last_seek_ms
+                try:
+                    current = self.player.get_time()
+                    if current is not None and current >= 0:
+                        target = current
+                except Exception:
+                    pass
+                self._start_pre_roll(target)
+        except Exception:
+            pass
 
-    def _compute_video_rect(self):
-        """Compute displayed video rect inside video_frame, preserving aspect."""
-        frame_w = self.video_frame.width()
-        frame_h = self.video_frame.height()
-        if frame_w <= 0 or frame_h <= 0:
-            return QRect(0, 0, 0, 0)
+    def seek(self, seconds):
+        if not self.player:
+            return
+        try:
+            ms = int(seconds * 1000)
+            self._last_seek_ms = ms
+            self.player.set_time(ms)
+            self._cached_pos = ms / 1000.0
+        except Exception:
+            pass
 
-        vid_w, vid_h = self._video_size if self._video_size else (frame_w, frame_h)
-        if vid_w <= 0 or vid_h <= 0:
-            return QRect(0, 0, frame_w, frame_h)
+    def set_speed(self, speed):
+        if not self.player:
+            return
+        try:
+            self._playback_rate = speed
+            self.player.set_rate(speed)
+        except Exception:
+            pass
 
-        scale = min(frame_w / vid_w, frame_h / vid_h)
-        disp_w = int(vid_w * scale)
-        disp_h = int(vid_h * scale)
-        x = (frame_w - disp_w) // 2
-        y = (frame_h - disp_h) // 2
-        return QRect(x, y, disp_w, disp_h)
+    def is_playing(self):
+        if not self.player:
+            return False
+        try:
+            return bool(self.player.is_playing())
+        except Exception:
+            return False
 
-    def _update_subtitle_geometry(self):
-        """Position subtitle bar across the displayed video width (inside letterbox)."""
-        rect = self._compute_video_rect()
-        frame_geo = self.video_frame.geometry()
-        if rect.width() <= 0 or rect.height() <= 0 or frame_geo.width() <= 0:
+    def measure_drift(self, auto_pause=True):
+        if not self.player:
+            return
+        self._drift_active = False
+        try:
+            current = self.player.get_time()
+        except Exception:
+            current = None
+        if current is None or current < 0:
+            current = int(self._cached_pos * 1000)
+        offset = max(200, int(self.pre_roll_base_ms))
+        self._drift_start_ms = int(max(0, current))
+        self._drift_target_ms = int(max(0, current + offset))
+        rate = self._playback_rate if self._playback_rate > 0 else 1.0
+        self._drift_expected_ms = (self._drift_target_ms - self._drift_start_ms) / rate
+        self._drift_start_ts = time.monotonic()
+        self._drift_auto_pause = bool(auto_pause)
+        self._drift_timeout_ts = time.monotonic() + 2.0
+        self._drift_active = True
+        if not self.player.is_playing():
+            self._start_pre_roll(self._drift_target_ms)
+
+    def _start_pre_roll(self, target_ms):
+        if not self.player:
+            return
+        self._pre_roll_target_ms = max(0, int(target_ms))
+        pre_roll = max(0, int(self.pre_roll_base_ms * max(1.0, self._playback_rate)))
+        seek_ms = max(0, self._pre_roll_target_ms - pre_roll)
+        self._pre_roll_active = True
+        self._pre_roll_end_ts = time.monotonic() + (self.pre_roll_timeout_ms / 1000.0)
+        try:
+            self.player.audio_set_mute(True)
+        except Exception:
+            pass
+        try:
+            self.player.set_time(seek_ms)
+        except Exception:
+            pass
+        self.player.play()
+        if self._playback_rate != 1.0:
+            self.player.set_rate(self._playback_rate)
+
+    def set_pre_roll_settings(self, base_ms, timeout_ms):
+        try:
+            base_val = max(0, int(base_ms))
+        except (TypeError, ValueError):
+            base_val = 0
+        try:
+            timeout_val = max(0, int(timeout_ms))
+        except (TypeError, ValueError):
+            timeout_val = 0
+        self.pre_roll_base_ms = base_val
+        self.pre_roll_timeout_ms = timeout_val
+
+    def _check_pre_roll(self, current_ms):
+        if not self._pre_roll_active:
+            return
+        if current_ms >= self._pre_roll_target_ms:
+            self._pre_roll_active = False
+            try:
+                self.player.audio_set_mute(False)
+            except Exception:
+                pass
+            return
+        if time.monotonic() >= self._pre_roll_end_ts:
+            self._pre_roll_active = False
+            try:
+                self.player.audio_set_mute(False)
+            except Exception:
+                pass
+
+    def _check_drift(self, current_ms):
+        if not self._drift_active:
+            return
+        if time.monotonic() >= self._drift_timeout_ts:
+            self._finish_drift(False, reason="timeout")
+            return
+        if current_ms >= self._drift_target_ms:
+            elapsed_ms = (time.monotonic() - self._drift_start_ts) * 1000.0
+            drift_ms = int(round(elapsed_ms - self._drift_expected_ms))
+            self._finish_drift(True, delta_ms=drift_ms)
+            if self._drift_auto_pause:
+                try:
+                    self.player.pause()
+                    self._last_seek_ms = int(current_ms)
+                except Exception:
+                    pass
+
+    def _check_drift_timeout(self):
+        if self._drift_active and time.monotonic() >= self._drift_timeout_ts:
+            self._finish_drift(False, reason="timeout")
+
+    def _finish_drift(self, success, delta_ms=0, reason=""):
+        self._drift_active = False
+        if success:
+            self.drift_measured.emit(int(delta_ms))
+        else:
+            self.drift_failed.emit(reason or "timeout")
+
+    def get_current_time(self):
+        return self._cached_pos
+
+    def set_subtitle_text(self, text):
+        self._current_text = text
+        self._update_overlay_visibility()
+
+    def _update_overlay_visibility(self):
+        should_show = bool(self._current_text)
+        main_win = self.window()
+        if not main_win.isActiveWindow() or main_win.isMinimized() or not main_win.isVisible():
+            should_show = False
+            
+        if should_show:
+            if not self.subtitle_overlay.isVisible():
+                self.subtitle_overlay.show()
+        else:
+            if self.subtitle_overlay.isVisible():
+                self.subtitle_overlay.hide()
+
+    def _update_overlay_geometry(self):
+        self._update_overlay_visibility()
+        if not self.subtitle_overlay.isVisible(): 
             return
 
-        # Scale font with video height so text size follows video scaling
-        target_size = max(12, int(rect.height() * self._base_font_ratio))
-        
-        # Use setPixelSize to ensure strict scaling with video frame pixels
-        font = QFont(self._base_font_family)
-        font.setPixelSize(target_size)
-        font.setWeight(self._base_font_weight)
-        
-        self.subtitle_label.setFont(font)
+        rect = self.video_container.geometry()
+        if rect.height() > 0:
+            target_size = max(12, int(rect.height() * self._base_font_ratio))
+            self.subtitle_overlay.set_text(self._current_text, target_size, self._base_font_weight, self._base_font_family)
 
-        fm = self.subtitle_label.fontMetrics()
+        global_pos = self.video_container.mapToGlobal(QPoint(0, 0))
+        width = self.video_container.width()
+        height = self.video_container.height()
+        overlay_w = self.subtitle_overlay.width()
+        overlay_h = self.subtitle_overlay.height()
         
-        # Internal Padding (must match stylesheet: padding: 4px 10px;)
-        pad_in_x = 20
-        pad_in_y = 8
-        
-        # Side Margin (white space from video edge)
-        margin_x = 40
-        
-        # Max width available for text content
-        max_text_width = max(10, rect.width() - (margin_x * 2) - pad_in_x)
-        
-        text = self.subtitle_label.text()
-        
-        # Calculate bounding rect for text given constraints
-        # Use simple WordWrap measurement to get tightest bounding box
-        bounds = fm.boundingRect(QRect(0, 0, max_text_width, 0), 
-                                 Qt.TextFlag.TextWordWrap, text)
-        
-        # Final Box Dimensions
-        final_w = bounds.width() + pad_in_x
-        final_h = bounds.height() + pad_in_y
-        
-        # Center Horizontally
-        center_x = rect.x() + (rect.width() // 2)
-        x = frame_geo.x() + center_x - (final_w // 2)
-        y = frame_geo.y() + rect.y() + rect.height() - final_h - 30
+        center_x = global_pos.x() + (width // 2) - (overlay_w // 2)
+        bottom_y = global_pos.y() + height - overlay_h - 30
+        self.subtitle_overlay.move(center_x, bottom_y)
 
-        self.subtitle_label.setFixedSize(final_w, final_h)
-        self.subtitle_label.setGeometry(x, y, final_w, final_h)
-        self.subtitle_label.raise_()
+    def closeEvent(self, event):
+        if self.player:
+            try:
+                self.player.stop()
+            except Exception:
+                pass
+        super().closeEvent(event)

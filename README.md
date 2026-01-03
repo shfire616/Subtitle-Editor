@@ -7,6 +7,8 @@ A professional, cross-platform subtitle editor built with Python and PyQt6, desi
 *   **Smart List View**: Single-click to edit, pro-rata text splitting, and seamless block merging.
 *   **Dual-Language Detection**: Automatic CJK/Latin ratio detection with independent length limits.
 *   **Customizable UI**: Independent font size settings for Interface, List View, and Timeline.
+*   **Audio-Only Mode**: Optional FLAC extraction (mono, low sample rate) for tighter timing and reduced drift.
+*   **Advanced Controls**: Pre-roll tuning, drift measurement, and playback speed nudging.
 *   **Crash Protection**: Auto-save recovery and unsaved changes protection.
 *   **Performance**: High-speed rendering with NumPy and VLC engine.
 
@@ -44,6 +46,7 @@ python src/main.py
 
 ### Working with Subtitles
 - **Drag & Drop**: Drop a video file to start. Matching `.srt` files are loaded automatically.
+- **Audio-Only Playback**: Toggle Audio-Only to extract a FLAC copy and improve timing accuracy. MP3 files auto-convert to FLAC on load.
 - **List View Interaction**:
   - **Edit**: Left-click any text cell to start editing.
   - **Navigation**: Use Arrow Keys to navigate; the playhead follows your selection.
@@ -56,6 +59,7 @@ python src/main.py
 ### Settings & Customization
 - **Character Limits**: Go to `Options -> Set Character Limits`. Set independent limits for CJK and Latin-dominant blocks. The "Len" column turns red when limits are exceeded.
 - **Font Sizes**: Go to `Options -> Set Font Sizes`. Adjust sizes for the UI, List View, and Timeline blocks independently for better visibility on high-resolution displays.
+- **Advanced Settings**: Go to `Options -> Advanced Settings`. Adjust pre-roll timing and audio-only extraction parameters (sample rate, FLAC compression).
 
 ### Timeline Tools
 - **Right-Click Snap**: Arctime-style snapping of block edges to the mouse position.

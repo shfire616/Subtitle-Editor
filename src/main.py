@@ -2,7 +2,7 @@ import sys
 import os
 import locale
 
-# 1. CRITICAL: Set locale before anything else to prevent MPV crash
+# 1. Set locale to 'C' for consistent float parsing
 try:
     locale.setlocale(locale.LC_NUMERIC, 'C')
 except Exception as e:
@@ -10,7 +10,7 @@ except Exception as e:
 
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
                              QPushButton, QHBoxLayout, QSplitter, QSplitterHandle, QLineEdit, QComboBox, 
-                             QLabel, QFileDialog, QMessageBox, QMenu, QInputDialog, QDialog, QGridLayout)
+                             QLabel, QFileDialog, QMessageBox, QMenu, QDialog, QGridLayout)
 from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices, QFont, QShortcut
 from PyQt6.QtCore import Qt, QTimer, QSettings
 
@@ -20,7 +20,7 @@ from ui.subtitle_list import SubtitleListWidget
 from ui.widgets.subtitle_item import SubtitleItem  # Import needed for isinstance check
 from ui.widgets.split_dialog import SplitDialog
 from ui.find_replace_dialog import FindReplaceDialog
-from core.workers import AudioExtractionWorker
+from core.workers import AudioExtractionWorker, AudioOnlyExtractionWorker
 from core.subtitle_parser import SubtitleParser, Subtitle
 from core.history_manager import HistoryManager
 from utils.text_formatter import auto_format_text
@@ -125,6 +125,53 @@ class FontSettingsDialog(QDialog):
         except ValueError:
             return None, None, None
 
+class AdvancedSettingsDialog(QDialog):
+    """Dialog to set advanced playback and audio extraction settings."""
+    def __init__(self, pre_roll_ms, pre_roll_timeout_ms, sample_rate, flac_compression, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Advanced Settings")
+        layout = QVBoxLayout()
+        grid = QGridLayout()
+
+        grid.addWidget(QLabel("Pre-roll (ms):"), 0, 0)
+        self.pre_roll_input = QLineEdit(str(pre_roll_ms))
+        grid.addWidget(self.pre_roll_input, 0, 1)
+
+        grid.addWidget(QLabel("Pre-roll Timeout (ms):"), 1, 0)
+        self.pre_roll_timeout_input = QLineEdit(str(pre_roll_timeout_ms))
+        grid.addWidget(self.pre_roll_timeout_input, 1, 1)
+
+        grid.addWidget(QLabel("Audio-Only Sample Rate (Hz):"), 2, 0)
+        self.sample_rate_input = QLineEdit(str(sample_rate))
+        grid.addWidget(self.sample_rate_input, 2, 1)
+
+        grid.addWidget(QLabel("FLAC Compression Level (0-12):"), 3, 0)
+        self.flac_compression_input = QLineEdit(str(flac_compression))
+        grid.addWidget(self.flac_compression_input, 3, 1)
+
+        layout.addLayout(grid)
+        btn_layout = QHBoxLayout()
+        self.btn_save = QPushButton("Save")
+        self.btn_save.clicked.connect(self.accept)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_layout.addStretch()
+        btn_layout.addWidget(self.btn_save)
+        btn_layout.addWidget(self.btn_cancel)
+        layout.addLayout(btn_layout)
+        self.setLayout(layout)
+
+    def get_values(self):
+        try:
+            return (
+                int(self.pre_roll_input.text()),
+                int(self.pre_roll_timeout_input.text()),
+                int(self.sample_rate_input.text()),
+                int(self.flac_compression_input.text()),
+            )
+        except ValueError:
+            return None, None, None, None
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -143,6 +190,14 @@ class MainWindow(QMainWindow):
         self.ui_font_size = int(self.settings.value("ui_font_size", 10))
         self.list_font_size = int(self.settings.value("list_font_size", 10))
         self.timeline_font_size = int(self.settings.value("timeline_font_size", 11))
+        
+        # Advanced Settings
+        default_pre_roll = int(os.environ.get("SUBEDITOR_PRE_ROLL_MS", "300"))
+        default_pre_roll_timeout = int(os.environ.get("SUBEDITOR_PRE_ROLL_TIMEOUT_MS", "1500"))
+        self.pre_roll_ms = int(self.settings.value("pre_roll_ms", default_pre_roll))
+        self.pre_roll_timeout_ms = int(self.settings.value("pre_roll_timeout_ms", default_pre_roll_timeout))
+        self.audio_only_sample_rate = int(self.settings.value("audio_only_sample_rate", 16000))
+        self.audio_only_compression_level = int(self.settings.value("audio_only_compression_level", 8))
 
         # Data & State
         self.subtitles = [] 
@@ -151,6 +206,12 @@ class MainWindow(QMainWindow):
         self._last_preview_index = None  # cache to avoid full scan every tick
         self.current_file_path = None
         self.is_dirty = False
+        self.audio_only_enabled = False
+        self.audio_only_path = None
+        self.audio_only_worker = None
+        self._pending_audio_only_seek = None
+        self._pending_audio_only_play = False
+        self._current_media_is_audio = False
         
         # Find & Replace State
         self.find_dialog = None
@@ -191,7 +252,10 @@ class MainWindow(QMainWindow):
         top_layout = QVBoxLayout(top_container)
         
         self.player = VideoPlayer()
+        self.player.set_pre_roll_settings(self.pre_roll_ms, self.pre_roll_timeout_ms)
         self.player.pos_changed.connect(self.on_player_time_changed)
+        self.player.drift_measured.connect(self.on_drift_measured)
+        self.player.drift_failed.connect(self.on_drift_failed)
         top_layout.addWidget(self.player, stretch=1)
         
         # Text Editor Row
@@ -208,6 +272,19 @@ class MainWindow(QMainWindow):
         self.btn_play = QPushButton("Play/Pause")
         self.btn_play.clicked.connect(self.player.toggle_pause)
         
+        # Drift Measure
+        self.btn_measure_drift = QPushButton("Measure Drift")
+        self.btn_measure_drift.setToolTip("Measure start drift from current playhead")
+        self.btn_measure_drift.clicked.connect(self.measure_drift)
+        self.lbl_drift = QLabel("Drift: —")
+        
+        # Audio-Only Toggle
+        self.btn_audio_only = QPushButton("Audio-Only: Off")
+        self.btn_audio_only.setCheckable(True)
+        self.btn_audio_only.setChecked(False)
+        self.btn_audio_only.setToolTip("Use extracted audio-only playback for tighter timing")
+        self.btn_audio_only.toggled.connect(self.toggle_audio_only)
+        
         # Speed Selection
         self.lbl_speed = QLabel("Speed:")
         self.combo_speed = QComboBox()
@@ -222,6 +299,9 @@ class MainWindow(QMainWindow):
         self.btn_toggle_list.clicked.connect(self.toggle_list_view)
 
         controls_layout.addWidget(self.btn_play)
+        controls_layout.addWidget(self.btn_measure_drift)
+        controls_layout.addWidget(self.lbl_drift)
+        controls_layout.addWidget(self.btn_audio_only)
         controls_layout.addStretch()
         
         # Auto-Format Button
@@ -590,8 +670,8 @@ class MainWindow(QMainWindow):
                  except ValueError:
                      pass
 
-            if self.player.player:
-                 current_time = self.player.player.get_time() / 1000.0
+            if self.player:
+                 current_time = self.player.get_current_time()
                  self.update_preview_subtitle(current_time)
 
     def show_find_replace(self):
@@ -743,6 +823,94 @@ class MainWindow(QMainWindow):
             except ValueError:
                 pass
 
+    def measure_drift(self):
+        if self.player:
+            self.lbl_drift.setText("Drift: measuring...")
+            self.player.measure_drift(auto_pause=True)
+
+    def on_drift_measured(self, ms):
+        sign = "+" if ms >= 0 else ""
+        self.lbl_drift.setText(f"Drift: {sign}{ms}ms")
+
+    def on_drift_failed(self, reason):
+        if reason == "timeout":
+            self.lbl_drift.setText("Drift: timeout")
+        else:
+            self.lbl_drift.setText("Drift: failed")
+
+    def toggle_audio_only(self, checked):
+        if self._current_media_is_audio:
+            self.btn_audio_only.blockSignals(True)
+            self.btn_audio_only.setChecked(False)
+            self.btn_audio_only.blockSignals(False)
+            return
+        self.audio_only_enabled = bool(checked)
+        self.btn_audio_only.setText("Audio-Only: On" if self.audio_only_enabled else "Audio-Only: Off")
+        if not getattr(self, "video_path", None):
+            return
+        seek_time = self.player.get_current_time()
+        was_playing = self.player.is_playing()
+        if self.audio_only_enabled:
+            self._switch_to_audio_only(self.video_path, seek_time, was_playing)
+        else:
+            self._switch_player_media(self.video_path, seek_time, was_playing)
+
+    def _audio_cache_dir(self):
+        return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "temp", "audio_cache"))
+
+    def _audio_only_path_for(self, video_path):
+        base = os.path.splitext(os.path.basename(video_path))[0]
+        try:
+            mtime = int(os.path.getmtime(video_path))
+        except OSError:
+            mtime = 0
+        return os.path.join(
+            self._audio_cache_dir(),
+            f"{base}_sr{self.audio_only_sample_rate}_c{self.audio_only_compression_level}_m{mtime}.flac",
+        )
+
+    def _switch_to_audio_only(self, video_path, seek_time, was_playing):
+        self.audio_only_path = self._audio_only_path_for(video_path)
+        if os.path.exists(self.audio_only_path):
+            self._switch_player_media(self.audio_only_path, seek_time, was_playing)
+            return
+        self.btn_audio_only.setEnabled(False)
+        self.btn_audio_only.setText("Audio-Only: Building…")
+        self._pending_audio_only_seek = seek_time
+        self._pending_audio_only_play = was_playing
+        self.audio_only_worker = AudioOnlyExtractionWorker(
+            video_path,
+            self.audio_only_path,
+            self.audio_only_sample_rate,
+            self.audio_only_compression_level,
+        )
+        self.audio_only_worker.finished.connect(self.on_audio_only_ready)
+        self.audio_only_worker.start()
+
+    def _switch_player_media(self, media_path, seek_time, was_playing):
+        self.player.load_video(media_path)
+        def _resume():
+            self.player.seek(seek_time)
+            if was_playing:
+                self.player.toggle_pause()
+        QTimer.singleShot(250, _resume)
+
+    def on_audio_only_ready(self, success, output_path, error):
+        self.btn_audio_only.setEnabled(True)
+        self.btn_audio_only.setText("Audio-Only: On" if self.audio_only_enabled else "Audio-Only: Off")
+        if not success:
+            QMessageBox.critical(self, "Audio-Only Error", f"Failed to extract audio:\n{error}")
+            if self.audio_only_enabled:
+                self.audio_only_enabled = False
+                self.btn_audio_only.blockSignals(True)
+                self.btn_audio_only.setChecked(False)
+                self.btn_audio_only.blockSignals(False)
+            return
+        if self.audio_only_enabled:
+            seek_time = self._pending_audio_only_seek or 0.0
+            was_playing = self._pending_audio_only_play
+            self._switch_player_media(output_path, seek_time, was_playing)
+
     def nudge_speed(self, delta):
         """Adjust speed in 0.25x steps within the preset combo range."""
         current_text = self.combo_speed.currentText()
@@ -855,6 +1023,36 @@ class MainWindow(QMainWindow):
                 for item in self.timeline.scene.items():
                     if isinstance(item, SubtitleItem):
                         item.set_font_size(timeline_val)
+                        
+    def show_advanced_settings(self):
+        dialog = AdvancedSettingsDialog(
+            self.pre_roll_ms,
+            self.pre_roll_timeout_ms,
+            self.audio_only_sample_rate,
+            self.audio_only_compression_level,
+            self,
+        )
+        if dialog.exec():
+            pre_roll_ms, pre_roll_timeout_ms, sample_rate, flac_compression = dialog.get_values()
+            if None in (pre_roll_ms, pre_roll_timeout_ms, sample_rate, flac_compression):
+                QMessageBox.warning(self, "Advanced Settings", "Please enter valid integer values.")
+                return
+            if pre_roll_ms < 0 or pre_roll_timeout_ms < 0 or sample_rate <= 0:
+                QMessageBox.warning(self, "Advanced Settings", "Values must be non-negative, and sample rate must be positive.")
+                return
+            flac_compression = max(0, min(12, flac_compression))
+            
+            self.pre_roll_ms = pre_roll_ms
+            self.pre_roll_timeout_ms = pre_roll_timeout_ms
+            self.audio_only_sample_rate = sample_rate
+            self.audio_only_compression_level = flac_compression
+            
+            self.settings.setValue("pre_roll_ms", pre_roll_ms)
+            self.settings.setValue("pre_roll_timeout_ms", pre_roll_timeout_ms)
+            self.settings.setValue("audio_only_sample_rate", sample_rate)
+            self.settings.setValue("audio_only_compression_level", flac_compression)
+            
+            self.player.set_pre_roll_settings(pre_roll_ms, pre_roll_timeout_ms)
 
     def on_list_split(self, row, cursor_pos):
         """Splits a subtitle block pro-rata based on cursor position."""
@@ -960,8 +1158,8 @@ class MainWindow(QMainWindow):
     def perform_split(self, item, char_index):
         target_sub = item.subtitle
         if not target_sub: return
-        if not self.player.player: return
-        split_time = self.player.player.get_time() / 1000.0
+        # Use new get_current_time helper
+        split_time = self.player.get_current_time()
         if not (target_sub.start_time < split_time < target_sub.end_time):
             return
         full_text = target_sub.text
@@ -1138,6 +1336,11 @@ class MainWindow(QMainWindow):
         action_font_settings = QAction("Set Font Sizes...", self)
         action_font_settings.triggered.connect(self.show_font_settings)
         options_menu.addAction(action_font_settings)
+        
+        action_advanced_settings = QAction("Advanced Settings...", self)
+        action_advanced_settings.triggered.connect(self.show_advanced_settings)
+        options_menu.addAction(action_advanced_settings)
+
 
     def show_about(self):
         QMessageBox.about(self, "About Sub Editor", 
@@ -1178,13 +1381,28 @@ class MainWindow(QMainWindow):
 
     def open_file_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Open File", "", "Sub Editor Project (*.sep);;Media Files (*.mp4 *.mkv *.avi *.mov *.mp3 *.wav *.srt)"
+            self, "Open File", "", "Sub Editor Project (*.sep);;Media Files (*.mp4 *.mkv *.avi *.mov *.mp3 *.wav *.flac *.aac *.m4a *.ogg *.srt)"
         )
         if file_path:
             self.handle_file_open(file_path)
 
     def handle_file_open(self, file_path):
         ext = os.path.splitext(file_path)[1].lower()
+        audio_exts = {'.wav', '.flac', '.mp3', '.aac', '.m4a', '.ogg'}
+        is_mp3 = ext == '.mp3'
+        self._current_media_is_audio = (ext in audio_exts) and not is_mp3
+        self.btn_audio_only.setEnabled(not self._current_media_is_audio)
+        if self._current_media_is_audio:
+            self.btn_audio_only.blockSignals(True)
+            self.btn_audio_only.setChecked(False)
+            self.btn_audio_only.setText("Audio-Only: Off")
+            self.btn_audio_only.blockSignals(False)
+        elif is_mp3:
+            self.audio_only_enabled = True
+            self.btn_audio_only.blockSignals(True)
+            self.btn_audio_only.setChecked(True)
+            self.btn_audio_only.setText("Audio-Only: On")
+            self.btn_audio_only.blockSignals(False)
         
         if ext == '.sep':
             # Load Project
@@ -1202,7 +1420,10 @@ class MainWindow(QMainWindow):
                 # 2. Restore Video (if exists and valid)
                 if vid_path and os.path.exists(vid_path):
                     self.video_path = vid_path
-                    self.player.load_video(vid_path)
+                    if self.audio_only_enabled:
+                        self._switch_to_audio_only(vid_path, 0.0, False)
+                    else:
+                        self.player.load_video(vid_path)
                     self.worker = AudioExtractionWorker(vid_path)
                     self.worker.finished.connect(self.on_waveform_ready)
                     self.worker.start()
@@ -1216,9 +1437,16 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Could not load project:\n{e}")
                 
-        elif ext in ['.mp4', '.mkv', '.avi', '.mov', '.mp3', '.wav']:
+        elif ext in ['.mp4', '.mkv', '.avi', '.mov', '.mp3', '.wav', '.flac', '.aac', '.m4a', '.ogg']:
             self.video_path = file_path # Store for export logic
-            self.player.load_video(file_path)
+            if ext == '.mp3':
+                self.player.load_video(file_path)
+                self._switch_to_audio_only(file_path, 0.0, False)
+            else:
+                if self._current_media_is_audio or not self.audio_only_enabled:
+                    self.player.load_video(file_path)
+                else:
+                    self._switch_to_audio_only(file_path, 0.0, False)
             self.worker = AudioExtractionWorker(file_path)
             self.worker.finished.connect(self.on_waveform_ready)
             self.worker.start()
@@ -1417,8 +1645,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Sub Editor - {os.path.basename(self.current_file_path) if self.current_file_path else 'Untitled'} *")
         
         # Force refresh subtitle overlay as data structure might have changed (Merge/Split/Delete)
-        if self.player.player:
-            current_time = self.player.player.get_time() / 1000.0
+        if self.player:
+            current_time = self.player.get_current_time()
             self._last_preview_index = None # Invalidate cache
             self.update_preview_subtitle(current_time)
 
@@ -1429,8 +1657,8 @@ class MainWindow(QMainWindow):
             self.timeline.set_subtitles(self.subtitles)
             self.list_view.populate(self.subtitles) # Refresh List View
             # Refresh overlay
-            if self.player.player:
-                current_time = self.player.player.get_time() / 1000.0
+            if self.player:
+                current_time = self.player.get_current_time()
                 self._last_preview_index = None
                 self.update_preview_subtitle(current_time)
 
@@ -1441,8 +1669,8 @@ class MainWindow(QMainWindow):
             self.timeline.set_subtitles(self.subtitles)
             self.list_view.populate(self.subtitles) # Refresh List View
             # Refresh overlay
-            if self.player.player:
-                current_time = self.player.player.get_time() / 1000.0
+            if self.player:
+                current_time = self.player.get_current_time()
                 self._last_preview_index = None
                 self.update_preview_subtitle(current_time)
 
@@ -1452,7 +1680,8 @@ class MainWindow(QMainWindow):
             self.timeline.set_subtitles(self.subtitles)
 
     def on_player_time_changed(self, seconds):
-        self.timeline.update_playhead(seconds)
+        if not self.timeline.is_scrubbing:
+            self.timeline.update_playhead(seconds)
         self.update_preview_subtitle(seconds)
 
     def update_preview_subtitle(self, seconds):
@@ -1506,7 +1735,18 @@ class MainWindow(QMainWindow):
 
 def main():
     setup_environment() # Configure environment for bundled apps
+    if sys.platform == "darwin":
+        # Keep native backend default for system dialogs, but MPV handles its own video
+        pass
+        
     app = QApplication(sys.argv)
+    
+    # Ensure LC_NUMERIC is 'C' for consistent float parsing and MPV stability
+    try:
+        locale.setlocale(locale.LC_NUMERIC, 'C')
+    except Exception as e:
+        print(f"Locale Error: {e}")
+        
     app.setApplicationName("Sub Editor")
     app.setApplicationDisplayName("Sub Editor")
     
