@@ -27,19 +27,23 @@ class Subtitle:
 
 class SubtitleParser:
     @staticmethod
-    def save_project(file_path, video_path, subtitles):
+    def save_project(file_path, video_path, subtitles, playhead_time=None, timeline_zoom=None):
         data = {
-            "version": "1.0",
+            "version": "1.1",
             "video_path": video_path,
             "subtitles": [s.to_dict() for s in subtitles]
         }
+        if playhead_time is not None:
+            data["playhead_time"] = playhead_time
+        if timeline_zoom is not None:
+            data["timeline_zoom"] = timeline_zoom
         with open(file_path, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
 
     @staticmethod
     def load_project(file_path):
         """
-        Returns a tuple: (video_path, subtitles_list)
+        Returns a tuple: (video_path, subtitles_list, view_state)
         """
         with open(file_path, 'r', encoding='utf-8') as f:
             data = json.load(f)
@@ -47,7 +51,11 @@ class SubtitleParser:
         video_path = data.get("video_path")
         subs_data = data.get("subtitles", [])
         subtitles = [Subtitle.from_dict(s) for s in subs_data]
-        return video_path, subtitles
+        view_state = {
+            "playhead_time": data.get("playhead_time", 0.0),
+            "timeline_zoom": data.get("timeline_zoom", 1.0)
+        }
+        return video_path, subtitles, view_state
 
     @staticmethod
     def parse_srt(file_path):

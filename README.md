@@ -9,6 +9,7 @@ A professional, cross-platform subtitle editor built with Python and PyQt6, desi
 *   **Customizable UI**: Independent font size settings for Interface, List View, and Timeline.
 *   **Audio-Only Mode**: Optional FLAC extraction (mono, low sample rate) for tighter timing and reduced drift.
 *   **Advanced Controls**: Pre-roll tuning, drift measurement, and playback speed nudging.
+*   **Session Restore**: Playhead position and timeline zoom persist in `.sep` projects.
 *   **Crash Protection**: Auto-save recovery and unsaved changes protection.
 *   **Performance**: High-speed rendering with NumPy and VLC engine.
 
@@ -55,6 +56,7 @@ python src/main.py
   - **Pro-rata Split**: Press `Enter` inside a text block. The block splits based on the cursor position and the duration is divided proportionally.
   - **Merge Previous**: Press `Backspace` at the very start of a block to merge it with the one above.
   - **Merge Next**: Press `Delete` at the very end of a block to merge it with the one below.
+- **Preview Edit Box**: Double-click selects ASCII word; triple-click selects all.
 
 ### Settings & Customization
 - **Character Limits**: Go to `Options -> Set Character Limits`. Set independent limits for CJK and Latin-dominant blocks. The "Len" column turns red when limits are exceeded.
@@ -65,6 +67,8 @@ python src/main.py
 - **Right-Click Snap**: Arctime-style snapping of block edges to the mouse position.
 - **Drag & Resize**: Move blocks or drag edges to adjust timing.
 - **Split Mode**: Press `S` to toggle split mode at the playhead position.
+- **Live Preview**: Scrubbing updates the subtitle overlay immediately.
+- **Selection Sync**: Click a block to jump the list view to the same row.
 
 ## Hotkeys
 - **Space**: Play/Pause (when not editing text)

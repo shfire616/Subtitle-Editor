@@ -18,7 +18,7 @@ class SubtitleOverlay(QWidget):
         
         self.label = QLabel(self)
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.label.setWordWrap(True)
+        self.label.setWordWrap(False)
         self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setStyleSheet("""
             QLabel {

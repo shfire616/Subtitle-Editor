@@ -1,8 +1,8 @@
 # Progress Log
 
 ## Latest
-- Added audio-only playback with FLAC extraction (mono, low sample rate) to reduce playhead drift.
-- Added Advanced Settings for pre-roll timing and audio-only extraction quality.
-- Improved waveform extraction limits for large files.
-- Added drift measurement and audio-only tooling refinements.
-- Updated file handling for common audio formats and MP3 auto-conversion to FLAC.
+- Persisted playhead position and timeline zoom in `.sep` projects and restored on load.
+- Synced timeline block clicks to list view selection and added live subtitle preview while scrubbing.
+- Refined preview edit box selection (double-click ASCII word, triple-click select-all).
+- Added non-blocking save toast feedback.
+- Disabled subtitle overlay auto-wrapping so only explicit newlines break lines.

@@ -15,9 +15,11 @@ class TimelineView(QGraphicsView):
     Enhanced TimelineView with Zoom and Precise Positioning.
     """
     time_seek_request = pyqtSignal(float) # Emits target time in seconds
+    playhead_moved = pyqtSignal(float) # Emits while scrubbing for preview updates
     data_changed = pyqtSignal() # Emits when subtitle data is modified (for Undo)
     subtitle_split_request = pyqtSignal(object, int) # Item, CharIndex (Time is determined by playhead)
     edit_request = pyqtSignal() # Request focus on edit field
+    subtitle_clicked = pyqtSignal(object) # Emits SubtitleItem on click
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -226,6 +228,13 @@ class TimelineView(QGraphicsView):
 
     def zoom_out(self):
         self._apply_zoom(1 / 1.25)
+
+    def set_zoom_level(self, zoom_level):
+        if zoom_level <= 0:
+            return
+        self.resetTransform()
+        self.zoom_level = 1.0
+        self._apply_zoom(zoom_level)
 
     def _iter_subtitle_items(self):
         return [i for i in self.scene.items() if isinstance(i, SubtitleItem)]
@@ -451,6 +460,7 @@ class TimelineView(QGraphicsView):
                 interactive_item = item.parentItem()
             
             if interactive_item:
+                self.subtitle_clicked.emit(interactive_item)
                 # Forward to item for dragging/resizing
                 super().mousePressEvent(event)
             else:
@@ -597,6 +607,7 @@ class TimelineView(QGraphicsView):
             
             # Always update UI for responsiveness
             self.update_playhead(t)
+            self.playhead_moved.emit(t)
             
             # Throttle the actual video seek (heavy operation)
             now = time.time()

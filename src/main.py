@@ -1,6 +1,7 @@
 import sys
 import os
 import locale
+import time
 
 # 1. Set locale to 'C' for consistent float parsing
 try:
@@ -52,6 +53,54 @@ class NoDragSplitter(QSplitter):
 
     def createHandle(self):
         return NoDragSplitterHandle(self.orientation(), self)
+
+class SubtitleEditField(QLineEdit):
+    """QLineEdit with word-only double-click selection and triple-click select-all."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._last_click_ts = 0.0
+        self._click_count = 0
+
+    def mousePressEvent(self, event):
+        interval = QApplication.doubleClickInterval() / 1000.0
+        now = time.monotonic()
+        if now - self._last_click_ts <= interval:
+            self._click_count += 1
+        else:
+            self._click_count = 1
+        self._last_click_ts = now
+
+        if self._click_count >= 3:
+            self.selectAll()
+            self._click_count = 0
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        text = self.text()
+        if not text:
+            super().mouseDoubleClickEvent(event)
+            return
+
+        cursor_idx = self.cursorPositionAt(event.pos())
+        if cursor_idx < 0 or cursor_idx >= len(text):
+            super().mouseDoubleClickEvent(event)
+            return
+
+        if not (text[cursor_idx].isascii() and text[cursor_idx].isalnum()):
+            self.setCursorPosition(cursor_idx)
+            event.accept()
+            return
+
+        start = cursor_idx
+        while start > 0 and text[start - 1].isascii() and text[start - 1].isalnum():
+            start -= 1
+        end = cursor_idx
+        while end < len(text) and text[end].isascii() and text[end].isalnum():
+            end += 1
+        self.setSelection(start, end - start)
+        event.accept()
 
 class MaxCharsDialog(QDialog):
     """Dialog to set CJK and Latin character limits."""
@@ -212,6 +261,9 @@ class MainWindow(QMainWindow):
         self._pending_audio_only_seek = None
         self._pending_audio_only_play = False
         self._current_media_is_audio = False
+        self._pending_playhead_time = None
+        self._pending_player_seek_time = None
+        self._pending_timeline_zoom = None
         
         # Find & Replace State
         self.find_dialog = None
@@ -260,7 +312,7 @@ class MainWindow(QMainWindow):
         
         # Text Editor Row
         editor_layout = QHBoxLayout()
-        self.edit_field = QLineEdit()
+        self.edit_field = SubtitleEditField()
         self.edit_field.setPlaceholderText("Select a subtitle block to edit text...")
         self.edit_field.textChanged.connect(self.on_text_edited)
         self.edit_field.editingFinished.connect(self.commit_history)
@@ -332,6 +384,8 @@ class MainWindow(QMainWindow):
         self.timeline = TimelineView()
         self.timeline.setFixedHeight(250)
         self.timeline.time_seek_request.connect(self.player.seek)
+        self.timeline.playhead_moved.connect(self.update_preview_subtitle)
+        self.timeline.subtitle_clicked.connect(self.on_timeline_subtitle_clicked)
         self.timeline.data_changed.connect(self.commit_history)
         self.timeline.edit_request.connect(lambda: self.edit_field.setFocus())
         # Selection signal
@@ -463,6 +517,20 @@ class MainWindow(QMainWindow):
         
         # Apply fonts after all UI is ready
         self.apply_ui_font()
+
+        # Non-blocking toast for status updates
+        self._toast = QLabel(self)
+        self._toast.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._toast.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._toast.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._toast.setStyleSheet(
+            "QLabel { background-color: rgba(0, 0, 0, 180); color: white; "
+            "border-radius: 6px; padding: 6px 12px; }"
+        )
+        self._toast.hide()
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(self._toast.hide)
         
         # Crash recovery logic
         was_clean_exit = self.settings.value("clean_exit", True, type=bool)
@@ -527,6 +595,54 @@ class MainWindow(QMainWindow):
             self.btn_toggle_list.setText(">>>")
         else:
             self.btn_toggle_list.setText("<<<")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_toast") and self._toast.isVisible():
+            self._position_toast()
+
+    def _position_toast(self):
+        if not self._toast.isVisible():
+            self._toast.adjustSize()
+        margin = 24
+        x = max(0, (self.width() - self._toast.width()) // 2)
+        y = max(0, self.height() - self._toast.height() - margin)
+        self._toast.move(x, y)
+
+    def _show_toast(self, message, timeout_ms=1500):
+        self._toast.setText(message)
+        self._toast.adjustSize()
+        self._position_toast()
+        self._toast.show()
+        self._toast.raise_()
+        self._toast_timer.start(timeout_ms)
+
+    def _capture_view_state(self):
+        playhead_time = 0.0
+        if self.player:
+            playhead_time = self.player.get_current_time()
+        elif self.timeline:
+            playhead_time = self.timeline.current_time
+        timeline_zoom = self.timeline.zoom_level if self.timeline else 1.0
+        return playhead_time, timeline_zoom
+
+    def _apply_pending_timeline_state(self):
+        if self._pending_timeline_zoom is not None:
+            self.timeline.set_zoom_level(self._pending_timeline_zoom)
+            self._pending_timeline_zoom = None
+        if self._pending_playhead_time is not None:
+            playhead_time = self._pending_playhead_time
+            if self.timeline.duration_seconds > 0:
+                playhead_time = max(0.0, min(playhead_time, self.timeline.duration_seconds))
+            self.timeline.update_playhead(playhead_time)
+            self.update_preview_subtitle(playhead_time)
+            self._pending_playhead_time = None
+
+    def _apply_pending_playhead_to_player(self):
+        if self._pending_player_seek_time is None or not self.player:
+            return
+        self.player.seek(self._pending_player_seek_time)
+        self._pending_player_seek_time = None
 
     def closeEvent(self, event):
         """Handle application close with unsaved changes check."""
@@ -649,6 +765,15 @@ class MainWindow(QMainWindow):
         else:
             self.selected_sub_item = None
             self.edit_field.clear()
+
+    def on_timeline_subtitle_clicked(self, item):
+        if not isinstance(item, SubtitleItem):
+            return
+        try:
+            idx = self.subtitles.index(item.subtitle)
+        except ValueError:
+            return
+        self.list_view.select_row_by_index(idx)
 
     def on_text_edited(self, text):
         if self.selected_sub_item:
@@ -1407,7 +1532,20 @@ class MainWindow(QMainWindow):
         if ext == '.sep':
             # Load Project
             try:
-                vid_path, subs = SubtitleParser.load_project(file_path)
+                vid_path, subs, view_state = SubtitleParser.load_project(file_path)
+                saved_playhead = view_state.get("playhead_time", 0.0)
+                saved_zoom = view_state.get("timeline_zoom", 1.0)
+                try:
+                    saved_playhead = float(saved_playhead)
+                except (TypeError, ValueError):
+                    saved_playhead = 0.0
+                try:
+                    saved_zoom = float(saved_zoom)
+                except (TypeError, ValueError):
+                    saved_zoom = 1.0
+                self._pending_playhead_time = saved_playhead
+                self._pending_player_seek_time = saved_playhead
+                self._pending_timeline_zoom = saved_zoom
                 self.current_file_path = file_path
                 self.add_recent_file(file_path)
                 
@@ -1421,9 +1559,11 @@ class MainWindow(QMainWindow):
                 if vid_path and os.path.exists(vid_path):
                     self.video_path = vid_path
                     if self.audio_only_enabled:
-                        self._switch_to_audio_only(vid_path, 0.0, False)
+                        self._switch_to_audio_only(vid_path, saved_playhead, False)
+                        self._pending_player_seek_time = None
                     else:
                         self.player.load_video(vid_path)
+                        QTimer.singleShot(250, self._apply_pending_playhead_to_player)
                     self.worker = AudioExtractionWorker(vid_path)
                     self.worker.finished.connect(self.on_waveform_ready)
                     self.worker.start()
@@ -1497,12 +1637,20 @@ class MainWindow(QMainWindow):
     def _write_project(self, file_path):
         try:
             vid_path = self.video_path if hasattr(self, 'video_path') else None
-            SubtitleParser.save_project(file_path, vid_path, self.subtitles)
+            playhead_time, timeline_zoom = self._capture_view_state()
+            SubtitleParser.save_project(
+                file_path,
+                vid_path,
+                self.subtitles,
+                playhead_time=playhead_time,
+                timeline_zoom=timeline_zoom,
+            )
             
             self.current_file_path = file_path
             self.add_recent_file(file_path)
             self.is_dirty = False
             self.setWindowTitle(f"Sub Editor - {os.path.basename(file_path)}")
+            self._show_toast("Saved")
             # print(f"Project saved to {file_path}")
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Could not save project:\n{e}")
@@ -1605,7 +1753,14 @@ class MainWindow(QMainWindow):
             autosave_path = os.path.join(temp_dir, "autosave.sep")
             try:
                 vid_path = self.video_path if hasattr(self, 'video_path') else None
-                SubtitleParser.save_project(autosave_path, vid_path, self.subtitles)
+                playhead_time, timeline_zoom = self._capture_view_state()
+                SubtitleParser.save_project(
+                    autosave_path,
+                    vid_path,
+                    self.subtitles,
+                    playhead_time=playhead_time,
+                    timeline_zoom=timeline_zoom,
+                )
             except Exception as e:
                 print(f"Auto-save failed: {e}")
 
@@ -1678,6 +1833,7 @@ class MainWindow(QMainWindow):
         self.timeline.set_waveform_data(rate, data, duration)
         if self.subtitles:
             self.timeline.set_subtitles(self.subtitles)
+        self._apply_pending_timeline_state()
 
     def on_player_time_changed(self, seconds):
         if not self.timeline.is_scrubbing:
