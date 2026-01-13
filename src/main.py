@@ -1381,13 +1381,17 @@ class MainWindow(QMainWindow):
                 action.setToolTip(path)
                 # Use a closure or functools.partial to capture the path variable correctly
                 # Lambda with default arg is a common python idiom for this
-                action.triggered.connect(lambda checked, p=path: self.handle_file_open(p))
+                action.triggered.connect(lambda checked, p=path: self.open_recent_file(p))
                 self.recent_menu.addAction(action)
 
         self.recent_menu.addSeparator()
         clear_action = QAction("Clear Menu", self)
         clear_action.triggered.connect(lambda: (self.settings.remove("recent_files"), self.update_recent_files_menu()))
         self.recent_menu.addAction(clear_action)
+
+    def open_recent_file(self, file_path):
+        if self.confirm_close_project():
+            self.handle_file_open(file_path)
 
     def create_menu_bar(self):
         menubar = self.menuBar()
@@ -1417,6 +1421,13 @@ class MainWindow(QMainWindow):
         self.recent_menu = file_menu.addMenu("Open Recent")
         # Update it initially
         self.update_recent_files_menu()
+
+        # Close Project
+        close_project_action = QAction("Close Project", self)
+        close_project_action.triggered.connect(self.close_project)
+        file_menu.addAction(close_project_action)
+
+        file_menu.addSeparator()
 
         # Save
         save_action = QAction("Save", self)
@@ -1505,11 +1516,68 @@ class MainWindow(QMainWindow):
                                 "Timeline Ctrl/Cmd + Wheel: Zoom X-axis")
 
     def open_file_dialog(self):
+        if not self.confirm_close_project():
+            return
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Open File", "", "Sub Editor Project (*.sep);;Media Files (*.mp4 *.mkv *.avi *.mov *.mp3 *.wav *.flac *.aac *.m4a *.ogg *.srt)"
         )
         if file_path:
             self.handle_file_open(file_path)
+
+    def confirm_close_project(self):
+        """Checks for unsaved changes before closing/opening project. Returns True if safe to proceed."""
+        if self.is_dirty and self.subtitles:
+            reply = QMessageBox.question(
+                self, "Unsaved Changes",
+                "You have unsaved changes. Would you like to save them?",
+                QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save
+            )
+
+            if reply == QMessageBox.StandardButton.Save:
+                self.save_file()
+                if self.is_dirty: # Save failed or cancelled
+                    return False
+            elif reply == QMessageBox.StandardButton.Cancel:
+                return False
+        return True
+
+    def close_project(self):
+        """Closes the current project and resets the application state."""
+        if not self.confirm_close_project():
+            return
+
+        # Stop Playback & Reset Player
+        self.player.reset()
+        
+        # Reset Audio-Only
+        if self.audio_only_enabled:
+            self.btn_audio_only.blockSignals(True)
+            self.btn_audio_only.setChecked(False)
+            self.btn_audio_only.setText("Audio-Only: Off")
+            self.btn_audio_only.blockSignals(False)
+            self.audio_only_enabled = False
+        self.audio_only_path = None
+        self._current_media_is_audio = False
+        self.btn_audio_only.setEnabled(True)
+
+        # Clear Data
+        self.subtitles = []
+        self.history = HistoryManager()
+        self.current_file_path = None
+        self.video_path = None
+        self.is_dirty = False
+        
+        # Clear Views
+        self.timeline.set_waveform_data(0, [], 0)
+        self.timeline.set_subtitles([])
+        self.list_view.populate([])
+        self.edit_field.clear()
+        self.lbl_drift.setText("Drift: —")
+        
+        # Reset Window
+        self.setWindowTitle("Sub Editor")
+        self._show_toast("Project Closed")
 
     def handle_file_open(self, file_path):
         ext = os.path.splitext(file_path)[1].lower()
@@ -1773,6 +1841,7 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event):
         files = [u.toLocalFile() for u in event.mimeData().urls()]
         if not files: return
+        if not self.confirm_close_project(): return
         self.handle_file_open(files[0])
 
     def load_subtitles(self, srt_path, is_import=True):

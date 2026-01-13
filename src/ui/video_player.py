@@ -320,6 +320,16 @@ class VideoPlayer(QWidget):
         self._current_text = text
         self._update_overlay_visibility()
 
+    def reset(self):
+        """Stops playback and resets state."""
+        if self.player:
+            self.player.stop()
+        self.set_subtitle_text("")
+        self._cached_pos = 0.0
+        self._duration_ms = 0
+        self.pos_changed.emit(0.0)
+        self.duration_changed.emit(0.0)
+
     def _update_overlay_visibility(self):
         should_show = bool(self._current_text)
         main_win = self.window()
