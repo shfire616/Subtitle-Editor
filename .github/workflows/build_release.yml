@@ -20,7 +20,7 @@ jobs:
           - os: windows-latest
             platform_name: win64
             target: SubEditor.exe
-          - os: macos-15
+          - os: macos-15-intel
             platform_name: macos-intel
             target: SubEditor.app
           - os: macos-latest
@@ -56,11 +56,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Download LibMPV (Using a specific known version to ensure stability and availability)
-          # Sourceforge link format: https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-20240602-git-7f7457f.7z/download
-          $url = "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-20240602-git-7f7457f.7z/download"
-          $userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-          Invoke-WebRequest -Uri $url -OutFile "libmpv.7z" -UserAgent $userAgent
+          # Fetch latest release URL from shinchiro/mpv-winbuild-cmake via GitHub API
+          # We need the 'mpv-dev-x86_64-...' 7z file (excluding v3 which is for newer CPUs only)
+          $latestReleaseUrl = "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
+          $response = Invoke-RestMethod -Uri $latestReleaseUrl
+          $asset = $response.assets | Where-Object { $_.name -match "^mpv-dev-x86_64-\d{8}-git-.*\.7z$" } | Select-Object -First 1
+          
+          if (-not $asset) {
+            Write-Error "Could not find suitable libmpv asset in latest release."
+            exit 1
+          }
+          
+          $downloadUrl = $asset.browser_download_url
+          Write-Host "Downloading libmpv from: $downloadUrl"
+          
+          Invoke-WebRequest -Uri $downloadUrl -OutFile "libmpv.7z"
           
           # Extract
           7z x libmpv.7z -olibmpv
