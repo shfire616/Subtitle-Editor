@@ -126,6 +126,9 @@ class VideoPlayer(QWidget):
                 "input_default_bindings": False,
                 "input_vo_keyboard": False,
                 "start_event_thread": False,
+                # Disable macOS-specific features that crash on latest macOS
+                "input_media_keys": False,
+                "hr-seek": "yes",
             }
             
             # On macOS, use libmpv VO and OpenGL context
@@ -194,7 +197,8 @@ class VideoPlayer(QWidget):
 
             def freeze():
                 try:
-                    player.time_pos = 0
+                    player.command("seek", 0, "absolute", "precise")
+                    self._last_seek_ms = 0
                     player.mute = False
                 except Exception:
                     pass
@@ -208,6 +212,7 @@ class VideoPlayer(QWidget):
         try:
             player = self.player
             if not player.pause:
+                # PAUSING
                 player.pause = True
                 self._pre_roll_active = False
                 try:
@@ -218,15 +223,11 @@ class VideoPlayer(QWidget):
                     pass
                 return
 
-            target = self._last_seek_ms
-            try:
-                current = self._as_seconds(player.time_pos)
-                if current is not None and current >= 0:
-                    target = int(current * 1000)
-            except Exception:
-                pass
+            # RESUMING
+            target_ms = self._last_seek_ms
+            
             if self._playback_rate == 1.0:
-                self._start_pre_roll(target)
+                self._start_pre_roll(target_ms)
             else:
                 self._pre_roll_active = False
                 try:
@@ -234,11 +235,15 @@ class VideoPlayer(QWidget):
                 except Exception:
                     pass
                 try:
-                    player.time_pos = max(0, int(target)) / 1000.0
+                    # MPV seek expects seconds. Ensure we pass a float.
+                    # Use command with 'exact' flag for precision
+                    player.command("seek", max(0, target_ms) / 1000.0, "absolute", "exact")
+                    
                     if self._playback_rate != 1.0:
                         player.speed = self._playback_rate
                 except Exception:
                     pass
+                
                 player.pause = False
         except Exception:
             pass
@@ -251,7 +256,8 @@ class VideoPlayer(QWidget):
             self._last_seek_ms = ms
             player = self.player
             if player:
-                player.time_pos = ms / 1000.0
+                # Use command-based seek with 'exact' precision
+                player.command("seek", ms / 1000.0, "absolute", "exact")
             self._cached_pos = ms / 1000.0
         except Exception:
             pass
@@ -264,7 +270,8 @@ class VideoPlayer(QWidget):
             self.player.speed = speed
             if not self.player.pause:
                 try:
-                    self.player.time_pos = self._cached_pos
+                    # MPV seek expects seconds
+                    self.player.command("seek", self._cached_pos, "absolute", "exact")
                 except Exception:
                     pass
         except Exception:
@@ -299,7 +306,8 @@ class VideoPlayer(QWidget):
         except Exception:
             pass
         try:
-            self.player.time_pos = seek_ms / 1000.0
+            # MPV seek expects seconds
+            self.player.command("seek", seek_ms / 1000.0, "absolute", "exact")
             if self._playback_rate != 1.0:
                 self.player.speed = self._playback_rate
         except Exception:
@@ -360,11 +368,12 @@ class VideoPlayer(QWidget):
         if self.player:
             self.player.pause = True
             try:
-                self.player.time_pos = 0
+                self.player.command("seek", 0, "absolute", "precise")
             except Exception:
                 pass
         self.set_subtitle_text("")
         self._cached_pos = 0.0
+        self._last_seek_ms = 0
         self._duration_ms = 0
         self.pos_changed.emit(0.0)
         self.duration_changed.emit(0.0)

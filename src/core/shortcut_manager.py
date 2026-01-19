@@ -21,7 +21,7 @@ class ShortcutManager:
         self._add_shortcut("S", self.main_window.perform_split, "Split subtitle at playhead")
         self._add_shortcut("D", self.main_window.add_blank_subtitle, "Add blank subtitle")
         self._add_shortcut("Ctrl+M", self.main_window.merge_subtitles, "Merge selected subtitles")
-        self._add_shortcut("Ctrl+F", self.main_window.show_find_replace, "Find & Replace")
+        self._add_shortcut("Ctrl+F", self.main_window.search_manager.show_find_replace, "Find & Replace")
         self._add_shortcut("Delete", self.main_window.delete_selected, "Delete selected subtitles")
         self._add_shortcut("Backspace", self.main_window.delete_selected, "Delete selected subtitles")
 
