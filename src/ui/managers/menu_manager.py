@@ -13,7 +13,7 @@ class MenuManager:
         self.recent_menu = None
         self.action_merge_space = None
         # Versions
-        self.VERSION = "1.0.3"
+        self.VERSION = "1.0.4"
         self.COPYRIGHT = "Copyright © 2025 William Tam"
 
     def create_menu_bar(self):
