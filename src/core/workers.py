@@ -1,6 +1,8 @@
 import os
 import shutil
 import subprocess
+import pickle
+import hashlib
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from core.audio_processor import AudioProcessor
@@ -17,14 +19,48 @@ class AudioExtractionWorker(QThread):
         # samples_per_pixel=100 gives approx 480 pixels per second (48000/100).
         # This provides high detail for precise editing.
         spp = 100
-        max_points = 200000
-        rate, data, duration = AudioProcessor.extract_waveform(
-            self.video_path,
-            samples_per_pixel=spp,
-            max_points=max_points,
-        )
+        # Optimization: Reduce max_points from 200k to 50k for 4x faster rendering
+        max_points = 50000
         
-        self.finished.emit(rate, data, duration)
+        print(f"Starting waveform extraction: {self.video_path}")
+        
+        # Check cache
+        cache_dir = os.path.join(os.path.dirname(self.video_path), ".subeditor_cache")
+        video_hash = hashlib.md5(self.video_path.encode()).hexdigest()
+        cache_file = os.path.join(cache_dir, f"{video_hash}_{spp}_{max_points}.pkl")
+        
+        try:
+            if os.path.exists(cache_file):
+                print(f"Loading waveform from cache: {cache_file}")
+                with open(cache_file, 'rb') as f:
+                    rate, data, duration = pickle.load(f)
+                print(f"Cache loaded: {len(data)} points, {duration}s")
+                self.finished.emit(rate, data, duration)
+                return
+        except Exception as e:
+            print(f"Cache load failed: {e}")
+
+        try:
+            rate, data, duration = AudioProcessor.extract_waveform(
+                self.video_path,
+                samples_per_pixel=spp,
+                max_points=max_points,
+            )
+            print(f"Extraction finished: {len(data)} points, {duration}s")
+            
+            # Save cache
+            try:
+                os.makedirs(cache_dir, exist_ok=True)
+                with open(cache_file, 'wb') as f:
+                    pickle.dump((rate, data, duration), f)
+                print("Waveform cached")
+            except Exception as e:
+                print(f"Cache save failed: {e}")
+                
+            self.finished.emit(rate, data, duration)
+        except Exception as e:
+            print(f"Waveform extraction failed: {e}")
+            self.finished.emit(44100, [], 0.0)
 
 
 class AudioOnlyExtractionWorker(QThread):

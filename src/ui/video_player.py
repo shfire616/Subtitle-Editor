@@ -1,11 +1,14 @@
 import os
 import sys
 import time
+import locale
 
-import vlc
+import mpv
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QMessageBox
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QPoint
 from PyQt6.QtGui import QFont
+
+from ui.widgets.mpv_widget import MpvWidget
 
 
 class SubtitleOverlay(QWidget):
@@ -45,8 +48,6 @@ class SubtitleOverlay(QWidget):
 class VideoPlayer(QWidget):
     pos_changed = pyqtSignal(float)
     duration_changed = pyqtSignal(float)
-    drift_measured = pyqtSignal(int)
-    drift_failed = pyqtSignal(str)
     
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -54,11 +55,14 @@ class VideoPlayer(QWidget):
         self.layout.setContentsMargins(0, 0, 0, 0)
         
         # --- Video surface ---
-        self.video_container = QFrame(self)
-        self.video_container.setStyleSheet("background-color: black;")
-        self.video_container.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
-        self.video_container.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
-        self.layout.addWidget(self.video_container)
+        # Initialize with placeholder until MPV is ready
+        self.mpv_container = QWidget(self)
+        self.mpv_container.setStyleSheet("background-color: black;")
+        self.mpv_layout = QVBoxLayout(self.mpv_container)
+        self.mpv_layout.setContentsMargins(0, 0, 0, 0)
+        self.layout.addWidget(self.mpv_container)
+        
+        self.video_container = self.mpv_container  # Compatibility alias
         
         # Subtitle overlay
         self.subtitle_overlay = SubtitleOverlay(self)
@@ -82,6 +86,8 @@ class VideoPlayer(QWidget):
         self._drift_start_ms = 0
         self._drift_expected_ms = 0.0
         
+        self.mpv_gl_widget = None
+        
         # Font settings
         font = self.font()
         font.setWeight(QFont.Weight.Bold)
@@ -90,16 +96,15 @@ class VideoPlayer(QWidget):
         self._base_size = 36
         self._base_font_ratio = self._base_size / 720
         
-        # VLC backend
-        self.instance = None
+        # MPV backend
         self.player = None
-        try:
-            self.instance = vlc.Instance()
-            self.player = self.instance.media_player_new()
-        except Exception as e:
-            QMessageBox.critical(self, "VLC Error", f"Failed to init VLC: {e}")
+        self.mpv_gl_widget = None
+        
+        # Initialize MPV synchronously to ensure self.player is ready for load_video
+        self._init_mpv()
         
         # Poller for playhead/duration sync
+
         self.poll_timer = QTimer(self)
         self.poll_timer.setInterval(20)  # tighter updates for playhead
         self.poll_timer.timeout.connect(self._poll_status)
@@ -111,78 +116,130 @@ class VideoPlayer(QWidget):
         self.ui_timer.timeout.connect(self._update_overlay_geometry)
         self.ui_timer.start()
 
+    def _init_mpv(self):
+        try:
+            locale.setlocale(locale.LC_NUMERIC, "C")
+            
+            # Setup mpv options
+            mpv_options = {
+                "osc": False,
+                "input_default_bindings": False,
+                "input_vo_keyboard": False,
+                "start_event_thread": False,
+            }
+            
+            # On macOS, use libmpv VO and OpenGL context
+            is_macos = sys.platform == "darwin"
+            if is_macos:
+                mpv_options["vo"] = "libmpv"
+            elif sys.platform == "linux":
+                mpv_options["vo"] = "x11"
+                mpv_options["wid"] = str(int(self.mpv_container.winId()))
+            elif sys.platform == "win32":
+                mpv_options["vo"] = "gpu"
+                mpv_options["wid"] = str(int(self.mpv_container.winId()))
+                
+            self.player = mpv.MPV(**mpv_options)
+            
+            if is_macos:
+                # Create OpenGL widget and add to container
+                self.mpv_gl_widget = MpvWidget(self.mpv_container, self.player)
+                self.mpv_layout.addWidget(self.mpv_gl_widget)
+            else:
+                # Non-macOS uses embedding via WID, so we don't need MpvWidget
+                pass
+                
+        except Exception as e:
+            QMessageBox.critical(self, "MPV Error", f"Failed to init MPV: {e}")
+
+    @staticmethod
+    def _as_seconds(value):
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
     def _poll_status(self):
         if not self.player:
             return
         try:
-            raw_ms = self.player.get_time()
-            if raw_ms is not None and raw_ms >= 0:
-                ms = raw_ms
+            pos_sec = self._as_seconds(self.player.time_pos)
+            if pos_sec is not None and pos_sec >= 0:
+                ms = int(pos_sec * 1000)
                 if ms != int(self._cached_pos * 1000):
                     self._cached_pos = ms / 1000.0
                     self.pos_changed.emit(self._cached_pos)
                 self._check_pre_roll(ms)
-                self._check_drift(ms)
             else:
-                self._check_drift_timeout()
-            dur = self.player.get_length()
-            if dur and dur > 0 and dur != self._duration_ms:
-                self._duration_ms = dur
-                self.duration_changed.emit(dur / 1000.0)
+                pass
+            dur_sec = self._as_seconds(self.player.duration)
+            if dur_sec and dur_sec > 0:
+                dur_ms = int(dur_sec * 1000)
+                if dur_ms != self._duration_ms:
+                    self._duration_ms = dur_ms
+                    self.duration_changed.emit(dur_ms / 1000.0)
         except Exception:
-            self._check_drift_timeout()
+            pass
 
     def load_video(self, file_path):
         if not self.player or not os.path.exists(file_path):
             return
         try:
-            media = self.instance.media_new(file_path)
-            media.add_option(":no-sub-autodetect-file")
-            self.player.set_media(media)
-            
-            wid = int(self.video_container.winId())
-            if sys.platform.startswith('linux'):
-                self.player.set_xwindow(wid)
-            elif sys.platform == "win32":
-                self.player.set_hwnd(wid)
-            elif sys.platform == "darwin":
-                self.player.set_nsobject(wid)
-            # Start then pause to render first frame without audio pop
-            self.player.audio_set_mute(True)
-            self.player.play()
+            player = self.player
+            player.play(file_path)
+            player.pause = True
+            player.mute = True
+
             def freeze():
                 try:
-                    self.player.set_pause(1)
-                    self.player.set_time(0)
-                    self.player.audio_set_mute(False)
+                    player.time_pos = 0
+                    player.mute = False
                 except Exception:
                     pass
             QTimer.singleShot(150, freeze)
         except Exception as e:
-            QMessageBox.critical(self, "VLC Error", f"Failed to load video: {e}")
+            QMessageBox.critical(self, "MPV Error", f"Failed to load video: {e}")
 
     def toggle_pause(self):
         if not self.player:
             return
         try:
-            if self.player.is_playing():
-                self.player.pause()
+            player = self.player
+            if not player.pause:
+                player.pause = True
                 self._pre_roll_active = False
                 try:
-                    current = self.player.get_time()
+                    current = self._as_seconds(player.time_pos)
                     if current is not None and current >= 0:
-                        self._last_seek_ms = current
+                        self._last_seek_ms = int(current * 1000)
                 except Exception:
                     pass
-            else:
-                target = self._last_seek_ms
-                try:
-                    current = self.player.get_time()
-                    if current is not None and current >= 0:
-                        target = current
-                except Exception:
-                    pass
+                return
+
+            target = self._last_seek_ms
+            try:
+                current = self._as_seconds(player.time_pos)
+                if current is not None and current >= 0:
+                    target = int(current * 1000)
+            except Exception:
+                pass
+            if self._playback_rate == 1.0:
                 self._start_pre_roll(target)
+            else:
+                self._pre_roll_active = False
+                try:
+                    player.mute = False
+                except Exception:
+                    pass
+                try:
+                    player.time_pos = max(0, int(target)) / 1000.0
+                    if self._playback_rate != 1.0:
+                        player.speed = self._playback_rate
+                except Exception:
+                    pass
+                player.pause = False
         except Exception:
             pass
 
@@ -192,7 +249,9 @@ class VideoPlayer(QWidget):
         try:
             ms = int(seconds * 1000)
             self._last_seek_ms = ms
-            self.player.set_time(ms)
+            player = self.player
+            if player:
+                player.time_pos = ms / 1000.0
             self._cached_pos = ms / 1000.0
         except Exception:
             pass
@@ -202,7 +261,12 @@ class VideoPlayer(QWidget):
             return
         try:
             self._playback_rate = speed
-            self.player.set_rate(speed)
+            self.player.speed = speed
+            if not self.player.pause:
+                try:
+                    self.player.time_pos = self._cached_pos
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -210,31 +274,17 @@ class VideoPlayer(QWidget):
         if not self.player:
             return False
         try:
-            return bool(self.player.is_playing())
+            return not bool(self.player.pause)
         except Exception:
             return False
 
     def measure_drift(self, auto_pause=True):
-        if not self.player:
-            return
-        self._drift_active = False
-        try:
-            current = self.player.get_time()
-        except Exception:
-            current = None
-        if current is None or current < 0:
-            current = int(self._cached_pos * 1000)
-        offset = max(200, int(self.pre_roll_base_ms))
-        self._drift_start_ms = int(max(0, current))
-        self._drift_target_ms = int(max(0, current + offset))
-        rate = self._playback_rate if self._playback_rate > 0 else 1.0
-        self._drift_expected_ms = (self._drift_target_ms - self._drift_start_ms) / rate
-        self._drift_start_ts = time.monotonic()
-        self._drift_auto_pause = bool(auto_pause)
-        self._drift_timeout_ts = time.monotonic() + 2.0
-        self._drift_active = True
-        if not self.player.is_playing():
-            self._start_pre_roll(self._drift_target_ms)
+        """Deprecated: Drift measurement removed."""
+        pass
+
+    def start_drift_measure(self, target_ms):
+        """Deprecated: Drift measurement removed."""
+        pass
 
     def _start_pre_roll(self, target_ms):
         if not self.player:
@@ -245,16 +295,16 @@ class VideoPlayer(QWidget):
         self._pre_roll_active = True
         self._pre_roll_end_ts = time.monotonic() + (self.pre_roll_timeout_ms / 1000.0)
         try:
-            self.player.audio_set_mute(True)
+            self.player.mute = True
         except Exception:
             pass
         try:
-            self.player.set_time(seek_ms)
+            self.player.time_pos = seek_ms / 1000.0
+            if self._playback_rate != 1.0:
+                self.player.speed = self._playback_rate
         except Exception:
             pass
-        self.player.play()
-        if self._playback_rate != 1.0:
-            self.player.set_rate(self._playback_rate)
+        self.player.pause = False
 
     def set_pre_roll_settings(self, base_ms, timeout_ms):
         try:
@@ -274,44 +324,29 @@ class VideoPlayer(QWidget):
         if current_ms >= self._pre_roll_target_ms:
             self._pre_roll_active = False
             try:
-                self.player.audio_set_mute(False)
+                player = self.player
+                if player:
+                    player.mute = False
             except Exception:
                 pass
             return
         if time.monotonic() >= self._pre_roll_end_ts:
             self._pre_roll_active = False
             try:
-                self.player.audio_set_mute(False)
+                player = self.player
+                if player:
+                    player.mute = False
             except Exception:
                 pass
 
     def _check_drift(self, current_ms):
-        if not self._drift_active:
-            return
-        if time.monotonic() >= self._drift_timeout_ts:
-            self._finish_drift(False, reason="timeout")
-            return
-        if current_ms >= self._drift_target_ms:
-            elapsed_ms = (time.monotonic() - self._drift_start_ts) * 1000.0
-            drift_ms = int(round(elapsed_ms - self._drift_expected_ms))
-            self._finish_drift(True, delta_ms=drift_ms)
-            if self._drift_auto_pause:
-                try:
-                    self.player.pause()
-                    self._last_seek_ms = int(current_ms)
-                except Exception:
-                    pass
+        pass
 
     def _check_drift_timeout(self):
-        if self._drift_active and time.monotonic() >= self._drift_timeout_ts:
-            self._finish_drift(False, reason="timeout")
+        pass
 
     def _finish_drift(self, success, delta_ms=0, reason=""):
-        self._drift_active = False
-        if success:
-            self.drift_measured.emit(int(delta_ms))
-        else:
-            self.drift_failed.emit(reason or "timeout")
+        pass
 
     def get_current_time(self):
         return self._cached_pos
@@ -323,7 +358,11 @@ class VideoPlayer(QWidget):
     def reset(self):
         """Stops playback and resets state."""
         if self.player:
-            self.player.stop()
+            self.player.pause = True
+            try:
+                self.player.time_pos = 0
+            except Exception:
+                pass
         self.set_subtitle_text("")
         self._cached_pos = 0.0
         self._duration_ms = 0
@@ -333,9 +372,12 @@ class VideoPlayer(QWidget):
     def _update_overlay_visibility(self):
         should_show = bool(self._current_text)
         main_win = self.window()
-        if not main_win.isActiveWindow() or main_win.isMinimized() or not main_win.isVisible():
+        if main_win is None:
             should_show = False
-            
+        else:
+            if not main_win.isActiveWindow() or main_win.isMinimized() or not main_win.isVisible():
+                should_show = False
+
         if should_show:
             if not self.subtitle_overlay.isVisible():
                 self.subtitle_overlay.show()
@@ -364,9 +406,11 @@ class VideoPlayer(QWidget):
         self.subtitle_overlay.move(center_x, bottom_y)
 
     def closeEvent(self, event):
+        if self.mpv_gl_widget:
+            self.mpv_gl_widget.shutdown()
         if self.player:
             try:
-                self.player.stop()
+                self.player.terminate()
             except Exception:
                 pass
         super().closeEvent(event)

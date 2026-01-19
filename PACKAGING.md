@@ -10,7 +10,7 @@ This guide explains how to package **Sub Editor** into a standalone executable f
     ```
 2.  **Ensure Dependencies are Installed:**
     -   **FFmpeg:** Must be installed on the system (or bundled, see Advanced).
-    -   **VLC:** Must be installed on the system.
+    -   **mpv/libmpv:** Must be installed on the system.
 
 ## Basic Packaging (One-Folder Mode)
 
@@ -22,7 +22,7 @@ For macOS, convert `assets/icon.png` to `assets/icon.icns` first.
 pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" \
     --icon "assets/icon.icns" \
     --hidden-import "PyQt6" \
-    --hidden-import "vlc" \
+    --hidden-import "mpv" \
     --hidden-import "ffmpeg" \
     src/main.py
 ```
@@ -33,7 +33,7 @@ pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" \
 pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" `
     --icon "assets/icon.ico" `
     --hidden-import "PyQt6" `
-    --hidden-import "vlc" `
+    --hidden-import "mpv" `
     --hidden-import "ffmpeg" `
     src/main.py
 ```
@@ -55,10 +55,10 @@ If you want to bundle `ffmpeg` inside the app so users don't need to install it:
     *   **Windows:** `--add-binary "C:\path\to\ffmpeg.exe;."`
 3.  The application code is already set up to detect bundled binaries in `src/utils/system.py`.
 
-### VLC
-Bundling VLC is complex due to its size and plugins. We recommend instructing users to install VLC separately. The application detects if VLC is missing and shows a helpful error message.
+### mpv/libmpv
+Bundling libmpv is complex and platform-specific. We recommend instructing users to install mpv (or libmpv) separately. The application detects if MPV is missing and shows a helpful error message.
 
 ## Common Issues
 - **Missing Imports:** If the app crashes with `ModuleNotFoundError`, add `--hidden-import "module_name"` to the command.
 - **Paths:** Always use `os.path.join` and the `resource_path` helper (in `src/utils/system.py`) when loading assets.
-- **macOS:** If the app opens but video doesn't play, ensure standard VLC is installed in `/Applications/VLC.app`.
+- **macOS:** If the app opens but video doesn't play, ensure mpv (libmpv) is installed and available on PATH.

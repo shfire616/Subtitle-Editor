@@ -1,6 +1,7 @@
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsLineItem, QFrame
 from PyQt6.QtCore import Qt, QRectF, pyqtSignal, QPointF, QPoint, QRect
 from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QTransform, QPainterPath, QFont
+import numpy as np
 from ui.widgets.subtitle_item import SubtitleItem, SplitOverlay
 from ui.widgets.time_scrollbar import TimeScrollBar
 import time
@@ -70,6 +71,7 @@ class TimelineView(QGraphicsView):
         self.last_playhead_x = 0.0
         
         # Draw Waveform
+        # Using a darker blue fill for better contrast
         pen = QPen(QColor("#4a90e2"))
         pen.setWidth(1)
         pen.setCosmetic(True) # Ensure lines remain sharp
@@ -78,47 +80,62 @@ class TimelineView(QGraphicsView):
         wave_center_y = 50 
         
         # Chunking Strategy
-        # With spp=100, a 1-hour video has ~1.7M points.
-        # A single Path is too heavy. We split into chunks.
-        # 2000 points = 2000 pixels width at zoom 1.0.
-        CHUNK_SIZE = 2000 
+        # With spp=100, a 1-hour video has ~360k points.
+        # We increase chunk size for fewer items, relying on QPainterPath efficiency.
+        # Optimization: Use "Envelope" style (one polygon) instead of separate lines.
+        CHUNK_SIZE = 10000
         total_points = len(data)
+        
+        # Pre-calculate Y coordinates using numpy (vectorized)
+        # Scale factor: 32768 (int16 max) -> 40px height
+        # y = center + (val / 32768) * 40
+        # We use a float32 array for coordinates to avoid python float conversion overhead later? 
+        # Actually QPainterPath takes floats.
+        
+        scale_factor = 40.0 / 32768.0
+        y_min = wave_center_y + (data[:, 0] * scale_factor)
+        y_max = wave_center_y + (data[:, 1] * scale_factor)
         
         current_x = 0
         
         # We iterate in chunks
         for start_idx in range(0, total_points, CHUNK_SIZE):
             end_idx = min(start_idx + CHUNK_SIZE, total_points)
-            chunk_data = data[start_idx:end_idx]
+            
+            # Slice the pre-calculated arrays
+            chunk_min = y_min[start_idx:end_idx]
+            chunk_max = y_max[start_idx:end_idx]
+            count = end_idx - start_idx
             
             path = QPainterPath()
-            # The first point of the chunk needs a moveTo
-            # We can calculate absolute x based on index
             
-            # Optimization: use local variables inside loop
-            # x is absolute position
-            x_offset = current_x 
+            # Create Envelope Path:
+            # 1. Move to start (top)
+            # 2. Line along top edge
+            # 3. Line to bottom edge (last point)
+            # 4. Line back along bottom edge
+            # 5. Close
             
-            # Optimization: Pre-calculate Y values if possible, 
-            # but standard Python loop is the bottleneck here regardless.
-            # We just ensure we don't make one giant path.
+            # X coordinates: current_x to current_x + count
+            # We construct this efficiently
             
-            first = True
-            for min_val, max_val in chunk_data:
-                y_top = wave_center_y + (max_val / 32768) * 40
-                y_bottom = wave_center_y + (min_val / 32768) * 40
+            start_x = current_x
+            
+            # Top edge: L -> R
+            path.moveTo(start_x, chunk_max[0])
+            for i in range(1, count):
+                path.lineTo(start_x + i, chunk_max[i])
                 
-                if first:
-                    path.moveTo(x_offset, y_bottom)
-                    first = False
-                else:
-                    path.moveTo(x_offset, y_bottom) # Visual style: separate bars
+            # Bottom edge: R -> L (reverse)
+            # We iterate backwards
+            for i in range(count - 1, -1, -1):
+                path.lineTo(start_x + i, chunk_min[i])
                 
-                path.lineTo(x_offset, y_top)
-                x_offset += 1
+            path.closeSubpath()
             
-            self.scene.addPath(path, pen)
-            current_x = x_offset
+            self.scene.addPath(path, pen, QBrush(QColor("#4a90e2"))) # Filled
+            
+            current_x += count
             
         self.scene.setSceneRect(0, -100, current_x, 200) # Scene height 200 (-100 to 100)
         self.zoom_level = 1.0

@@ -11,13 +11,13 @@ A professional, cross-platform subtitle editor built with Python and PyQt6, desi
 *   **Advanced Controls**: Pre-roll tuning, drift measurement, and playback speed nudging.
 *   **Session Restore**: Playhead position and timeline zoom persist in `.sep` projects.
 *   **Crash Protection**: Auto-save recovery and unsaved changes protection.
-*   **Performance**: High-speed rendering with NumPy and VLC engine.
+*   **Performance**: High-speed rendering with NumPy and mpv engine.
 
 ## Prerequisites
 
 ### System Requirements
-1.  **VLC Media Player**: The application requires VLC to be installed on your system to handle video playback.
-    -   Download from: [videolan.org](https://www.videolan.org/vlc/)
+1.  **mpv/libmpv**: The application requires mpv (libmpv) to be installed on your system to handle video playback.
+    -   Install from: [mpv.io](https://mpv.io/)
 2.  **FFmpeg**: Required for audio waveform extraction.
     -   macOS: `brew install ffmpeg`
     -   Linux: `sudo apt install ffmpeg`

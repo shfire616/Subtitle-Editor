@@ -51,36 +51,31 @@ class AudioProcessor:
             total_samples = len(raw_audio)
             duration = (total_samples / sample_rate) if sample_rate else 0.0
 
+            print(f"Reading audio stream: {total_samples} samples")
+
             # 4. Downsample (Calculate Min/Max for each chunk)
             # This is the key optimization for rendering large files.
             # We reshape into chunks and take min/max of each chunk.
-            
-            # Handle case where total_samples is not perfectly divisible
-            padding = samples_per_pixel - (total_samples % samples_per_pixel)
-            if padding != samples_per_pixel:
-                raw_audio = np.pad(raw_audio, (0, padding), 'constant')
-            
-            reshaped = raw_audio.reshape(-1, samples_per_pixel)
-            
+
+            if max_points and total_samples:
+                samples_per_pixel = max(samples_per_pixel, int(math.ceil(total_samples / max_points)))
+
+            usable = (total_samples // samples_per_pixel) * samples_per_pixel
+            if usable == 0:
+                print("Audio too short for waveform.")
+                return sample_rate, np.zeros((0, 2)), duration
+
+            reshaped = raw_audio[:usable].reshape(-1, samples_per_pixel)
+
             # Calculate min and max for each chunk
             # This gives us the "envelope" of the sound
             min_vals = np.min(reshaped, axis=1)
             max_vals = np.max(reshaped, axis=1)
-            
+
             # Stack them: [[min, max], [min, max], ...]
             waveform_data = np.column_stack((min_vals, max_vals))
+            print(f"Downsampling complete: {len(waveform_data)} points")
 
-            if max_points and len(waveform_data) > max_points:
-                factor = int(math.ceil(len(waveform_data) / max_points))
-                pad = (-len(waveform_data)) % factor
-                if pad:
-                    last = waveform_data[-1:]
-                    waveform_data = np.vstack([waveform_data, np.repeat(last, pad, axis=0)])
-                reshaped = waveform_data.reshape(-1, factor, 2)
-                min_vals = np.min(reshaped[:, :, 0], axis=1)
-                max_vals = np.max(reshaped[:, :, 1], axis=1)
-                waveform_data = np.column_stack((min_vals, max_vals))
-            
             return sample_rate, waveform_data, duration
 
         except ffmpeg.Error as e:

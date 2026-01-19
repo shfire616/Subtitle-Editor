@@ -15,6 +15,14 @@ class HistoryManager:
         self.undo_stack.clear()
         self.redo_stack.clear()
 
+    def clear(self):
+        """
+        Completely reset the history state.
+        """
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.current_snapshot = []
+
     def commit(self, new_subtitles):
         """
         Call this AFTER a change is finished (e.g. mouse release).

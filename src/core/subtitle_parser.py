@@ -89,8 +89,8 @@ class SubtitleParser:
     @staticmethod
     def time_to_seconds(time_str):
         # 00:00:20,000 -> 20.0
-        h, m, s_ms = time_str.split(':')
-        s, ms = s_ms.split(',')
+        hms, ms = time_str.rsplit(',', 1)
+        h, m, s = hms.split(':')
         return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
 
     @staticmethod
