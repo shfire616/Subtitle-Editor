@@ -1,0 +1,142 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform_name: win64
+            target: SubEditor.exe
+          - os: macos-13
+            platform_name: macos-intel
+            target: SubEditor.app
+          - os: macos-latest
+            platform_name: macos-arm64
+            target: SubEditor.app
+          - os: ubuntu-latest
+            platform_name: linux-x64
+            target: SubEditor
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv-dev ffmpeg libxcb-cursor0 libxkbcommon-x11-0
+
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install mpv ffmpeg
+          npm install --global create-dmg
+
+      - name: Setup LibMPV (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Download LibMPV
+          Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-20211212-git-0e76372.7z/download" -OutFile "libmpv.7z"
+          # Extract
+          7z x libmpv.7z -olibmpv
+          # Copy DLL to root for PyInstaller
+          copy libmpv\mpv-2.dll .
+
+      - name: Install Python dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build with PyInstaller (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed --name "SubEditor" --icon "assets/icon.ico" --add-binary "mpv-2.dll;." --hidden-import "PyQt6" --hidden-import "mpv" src/main.py
+
+      - name: Build with PyInstaller (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed --name "SubEditor" --hidden-import "PyQt6" --hidden-import "mpv" src/main.py
+
+      - name: Build with PyInstaller (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed --name "SubEditor" --icon "assets/icon.icns" --hidden-import "PyQt6" --hidden-import "mpv" src/main.py
+
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cd dist
+          Compress-Archive -Path SubEditor -DestinationPath SubEditor-${{ matrix.platform_name }}.zip
+
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: |
+          cd dist
+          tar -czvf SubEditor-${{ matrix.platform_name }}.tar.gz SubEditor/
+
+      - name: Package macOS (DMG)
+        if: runner.os == 'macOS'
+        run: |
+          cd dist
+          create-dmg \
+            --volname "Sub Editor Installer" \
+            --volicon "../assets/icon.icns" \
+            --window-pos 200 120 \
+            --window-size 800 400 \
+            --icon-size 100 \
+            --icon "SubEditor.app" 200 190 \
+            --hide-extension "SubEditor.app" \
+            --app-drop-link 600 185 \
+            "SubEditor-${{ matrix.platform_name }}.dmg" \
+            "SubEditor.app"
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SubEditor-${{ matrix.platform_name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.dmg
+
+  release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            artifacts/**/*.zip
+            artifacts/**/*.tar.gz
+            artifacts/**/*.dmg
+          generate_release_notes: true
