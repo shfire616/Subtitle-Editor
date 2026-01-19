@@ -20,7 +20,7 @@ jobs:
           - os: windows-latest
             platform_name: win64
             target: SubEditor.exe
-          - os: macos-13
+          - os: macos-15
             platform_name: macos-intel
             target: SubEditor.app
           - os: macos-latest
@@ -56,12 +56,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Download LibMPV
-          Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-20211212-git-0e76372.7z/download" -OutFile "libmpv.7z"
+          # Download LibMPV (Using a specific known version to ensure stability and availability)
+          # Sourceforge link format: https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-20240602-git-7f7457f.7z/download
+          $url = "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/mpv-dev-x86_64-20240602-git-7f7457f.7z/download"
+          $userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+          Invoke-WebRequest -Uri $url -OutFile "libmpv.7z" -UserAgent $userAgent
+          
           # Extract
           7z x libmpv.7z -olibmpv
-          # Copy DLL to root for PyInstaller
-          copy libmpv\mpv-2.dll .
+          
+          # Find and copy DLL (recursive search to be safe)
+          Get-ChildItem -Path libmpv -Recurse -Filter "mpv-2.dll" | Select-Object -First 1 | Copy-Item -Destination .
+
 
       - name: Install Python dependencies
         run: |
