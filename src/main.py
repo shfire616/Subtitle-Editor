@@ -384,6 +384,9 @@ class MainWindow(QMainWindow):
     def on_list_selection(self, index):
         if 0 <= index < len(self.subtitles):
             target_sub = self.subtitles[index]
+            
+            self.player.seek(target_sub.start_time)
+            
             for item in self.timeline.scene.items():
                 if isinstance(item, SubtitleItem) and item.subtitle == target_sub:
                     self.timeline.scene.blockSignals(True)

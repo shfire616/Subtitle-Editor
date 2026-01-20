@@ -78,6 +78,7 @@ class SubtitleController:
         self.window.subtitles.sort(key=lambda s: s.start_time)
         for i, s in enumerate(self.window.subtitles): s.index = i + 1
         self.window.timeline.set_subtitles(self.window.subtitles)
+        self.window.list_view.populate(self.window.subtitles)
         self.window.commit_history()
 
     def on_list_split(self, row, cursor_pos):
@@ -94,20 +95,50 @@ class SubtitleController:
         target_sub.end_time = split_time
         
         self.window.subtitles.insert(row + 1, new_sub)
+        for i, s in enumerate(self.window.subtitles): s.index = i + 1
         self.window.timeline.set_subtitles(self.window.subtitles)
+        self.window.list_view.populate(self.window.subtitles)
+        self.window.list_view.selectRow(row + 1)
+        self.window.list_view.setFocus()
         self.window.commit_history()
 
     def on_list_merge(self, row):
         if row > 0:
-            self.window.list_view.select_row(row - 1)
-            self.window.list_view.select_row(row, add=True)
-            self.merge_subtitles()
+            self.window.timeline.scene.blockSignals(True)
+            self.window.timeline.scene.clearSelection()
+            prev_sub = self.window.subtitles[row - 1]
+            curr_sub = self.window.subtitles[row]
+            
+            items_to_select = []
+            for item in self.window.timeline.scene.items():
+                if isinstance(item, SubtitleItem) and item.subtitle in [prev_sub, curr_sub]:
+                    item.setSelected(True)
+                    items_to_select.append(item)
+            self.window.timeline.scene.blockSignals(False)
+            
+            if len(items_to_select) >= 2:
+                self.merge_subtitles()
+                self.window.list_view.selectRow(row - 1)
+                self.window.list_view.setFocus()
 
     def on_list_merge_next(self, row):
         if row < len(self.window.subtitles) - 1:
-            self.window.list_view.select_row(row)
-            self.window.list_view.select_row(row + 1, add=True)
-            self.merge_subtitles()
+            self.window.timeline.scene.blockSignals(True)
+            self.window.timeline.scene.clearSelection()
+            curr_sub = self.window.subtitles[row]
+            next_sub = self.window.subtitles[row + 1]
+            
+            items_to_select = []
+            for item in self.window.timeline.scene.items():
+                if isinstance(item, SubtitleItem) and item.subtitle in [curr_sub, next_sub]:
+                    item.setSelected(True)
+                    items_to_select.append(item)
+            self.window.timeline.scene.blockSignals(False)
+            
+            if len(items_to_select) >= 2:
+                self.merge_subtitles()
+                self.window.list_view.selectRow(row)
+                self.window.list_view.setFocus()
 
     def on_list_time_edited(self, index, type_str, new_seconds):
         if 0 <= index < len(self.window.subtitles):

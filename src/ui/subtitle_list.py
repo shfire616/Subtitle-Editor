@@ -188,8 +188,15 @@ class SubtitleListWidget(QTableWidget):
             self.editItem(item)
 
     def keyPressEvent(self, event):
-        # If Space is pressed while not in edit mode, ignore it so it 
-        # triggers play/pause in MainWindow
+        if event.key() == Qt.Key.Key_Return or event.key() == Qt.Key.Key_Enter:
+            rows = self.selectionModel().selectedRows()
+            if rows:
+                row = rows[0].row()
+                item = self.item(row, 3)
+                if item:
+                    self.editItem(item)
+            return
+
         if event.key() == Qt.Key.Key_Space:
             event.ignore()
             return
@@ -286,8 +293,9 @@ class SubtitleListWidget(QTableWidget):
             time_str = self.item(row_idx, 1).text()
             seconds = SubtitleParser.time_to_seconds(time_str)
             
-            self.jump_to_time.emit(seconds)
-            self.selection_changed_from_list.emit(row_idx)
+            if seconds is not None:
+                self.jump_to_time.emit(seconds)
+                self.selection_changed_from_list.emit(row_idx)
 
     def on_item_changed(self, item):
         if self._is_updating: return
