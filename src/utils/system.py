@@ -12,11 +12,28 @@ def resource_path(relative_path):
     return os.path.join(base_path, relative_path)
 
 def setup_environment():
-    """
-    Sets up environment variables for bundled binaries (ffmpeg, etc.)
-    Call this at the very start of main.py
-    """
-    # If we are bundled (PyInstaller), add the temp dir to PATH
-    # so that 'ffmpeg' command works if we bundled the executable there.
+    app_root = os.path.abspath(".")
     if hasattr(sys, '_MEIPASS'):
-        os.environ["PATH"] += os.pathsep + sys._MEIPASS
+        app_root = getattr(sys, '_MEIPASS')
+        os.environ["PATH"] = app_root + os.pathsep + os.environ.get("PATH", "")
+
+    import platform
+    current_os = platform.system()
+    
+    if current_os == "Darwin":
+        lib_paths = [
+            app_root,
+            os.path.join(app_root, "Frameworks"),
+            "/opt/homebrew/lib",
+            "/usr/local/lib"
+        ]
+        existing_dyld = os.environ.get("DYLD_LIBRARY_PATH", "")
+        os.environ["DYLD_LIBRARY_PATH"] = ":".join(lib_paths) + (":" + existing_dyld if existing_dyld else "")
+    
+    elif current_os == "Windows":
+        os.environ["PATH"] = app_root + os.pathsep + os.environ.get("PATH", "")
+        if hasattr(os, 'add_dll_directory'):
+            try:
+                os.add_dll_directory(app_root)
+            except Exception:
+                pass

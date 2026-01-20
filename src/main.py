@@ -1,3 +1,6 @@
+from utils.system import setup_environment
+setup_environment()
+
 import sys
 import os
 import locale

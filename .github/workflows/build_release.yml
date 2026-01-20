@@ -34,11 +34,39 @@ jobs:
       with:
         python-version: '3.10'
 
+    - name: Install system dependencies (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        brew install mpv ffmpeg
+
+    - name: Install system dependencies (Linux)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libmpv-dev ffmpeg
+
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
         pip install pyinstaller pillow
+
+    - name: Prepare ffmpeg (Windows)
+      if: matrix.os == 'windows-latest'
+      shell: pwsh
+      run: |
+        $url = "https://github.com/GyanD/codexffmpeg/releases/download/2026-01-18-git-0a638f3287/ffmpeg-2026-01-18-git-0a638f3287-full_build.7z"
+        Invoke-WebRequest -Uri $url -OutFile ffmpeg.7z
+        7z x ffmpeg.7z
+        $ffmpegDir = Get-ChildItem -Directory -Filter "ffmpeg-*" | Select-Object -First 1
+        Copy-Item "$($ffmpegDir.FullName)\bin\ffmpeg.exe" -Destination "ffmpeg.exe"
+        Copy-Item "$($ffmpegDir.FullName)\bin\ffprobe.exe" -Destination "ffprobe.exe"
+
+    - name: Prepare ffmpeg (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        cp $(which ffmpeg) ./ffmpeg
+        cp $(which ffprobe) ./ffprobe
 
     - name: Install libmpv (Windows)
       if: matrix.os == 'windows-latest'
@@ -47,44 +75,26 @@ jobs:
         $url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20260120/mpv-dev-x86_64-20260120-git-b7e8fe9.7z"
         Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
         7z x mpv-dev.7z -ompv
-        Get-ChildItem -Recurse mpv
-        Copy-Item mpv/libmpv-2.dll -Destination libmpv-2.dll -ErrorAction SilentlyContinue
-        if (!(Test-Path libmpv-2.dll)) {
-          Get-ChildItem -Recurse mpv -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName -Destination . }
-        }
-        Get-ChildItem *.dll
+        Copy-Item mpv/libmpv-2.dll -Destination mpv-1.dll
+        # Also copy to root for PyInstaller --add-binary
+        Copy-Item mpv-1.dll -Destination .
 
     - name: Install libmpv (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        brew install mpv
-        # Find and copy libmpv for bundling
         LIBMPV_PATH=$(brew --prefix mpv)/lib/libmpv.dylib
         if [ -f "$LIBMPV_PATH" ]; then
           cp "$LIBMPV_PATH" ./libmpv.dylib
-          echo "Found libmpv at $LIBMPV_PATH"
         else
-          # Try alternative path
           LIBMPV_PATH=$(find /opt/homebrew/lib /usr/local/lib -name "libmpv*.dylib" 2>/dev/null | head -1)
-          if [ -f "$LIBMPV_PATH" ]; then
-            cp "$LIBMPV_PATH" ./libmpv.dylib
-            echo "Found libmpv at $LIBMPV_PATH"
-          fi
+          cp "$LIBMPV_PATH" ./libmpv.dylib
         fi
-        ls -la *.dylib || echo "No dylib found"
-
-    - name: Install libmpv (Linux)
-      if: matrix.os == 'ubuntu-latest'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libmpv-dev ffmpeg
 
     - name: Generate icons (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
         python src/utils/generate_icon.py
-        Get-ChildItem assets/
 
     - name: Generate icons (macOS)
       if: startsWith(matrix.os, 'macos')
@@ -102,41 +112,24 @@ jobs:
         sips -z 512 512   assets/icon_v1_blue.png --out icon.iconset/icon_512x512.png
         sips -z 1024 1024 assets/icon_v1_blue.png --out icon.iconset/icon_512x512@2x.png
         iconutil -c icns icon.iconset -o assets/icon_v1.icns
-        ls -la assets/
 
     - name: Build with PyInstaller (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
-        $dllFiles = Get-ChildItem -Filter "*.dll" | Select-Object -First 1
-        if ($dllFiles) {
-          $dllName = $dllFiles.Name
-          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.ico" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "$dllName;." src/main.py
-        } else {
-          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.ico" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
-        }
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.ico" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "mpv-1.dll;." --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." src/main.py
 
     - name: Build with PyInstaller (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        # Build with libmpv bundled if found
-        if [ -f "libmpv.dylib" ]; then
-          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." src/main.py
-        else
-          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
-        fi
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:." --add-binary "ffprobe:." src/main.py
         
-        # Copy libmpv into the app bundle Frameworks folder
-        if [ -f "libmpv.dylib" ]; then
-          mkdir -p "dist/Sub Editor.app/Contents/Frameworks"
-          cp libmpv.dylib "dist/Sub Editor.app/Contents/Frameworks/"
-          # Also copy to MacOS folder as fallback
-          cp libmpv.dylib "dist/Sub Editor.app/Contents/MacOS/"
-        fi
+        # Ensure Frameworks exists and contains libmpv
+        mkdir -p "dist/Sub Editor.app/Contents/Frameworks"
+        cp libmpv.dylib "dist/Sub Editor.app/Contents/Frameworks/"
         
-        # List the bundle contents
-        ls -la "dist/Sub Editor.app/Contents/MacOS/"
-        ls -la "dist/Sub Editor.app/Contents/Frameworks/" || echo "No Frameworks folder"
+        # Also ensure binaries are in MacOS folder
+        cp ffmpeg ffprobe "dist/Sub Editor.app/Contents/MacOS/"
 
     - name: Build with PyInstaller (Linux)
       if: matrix.os == 'ubuntu-latest'
