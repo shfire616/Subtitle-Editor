@@ -14,10 +14,6 @@ jobs:
             name: Windows
             artifact_name: Sub-Editor-Windows.zip
             runner: windows-latest
-          - os: macos-13
-            name: macOS Intel
-            artifact_name: Sub-Editor-macOS-Intel.dmg
-            runner: macos-13
           - os: macos-latest
             name: macOS Apple Silicon
             artifact_name: Sub-Editor-macOS-ARM.dmg
