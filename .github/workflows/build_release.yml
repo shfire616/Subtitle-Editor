@@ -55,12 +55,14 @@ jobs:
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
-        $url = "https://github.com/GyanD/codexffmpeg/releases/download/2026-01-18-git-0a638f3287/ffmpeg-2026-01-18-git-0a638f3287-full_build.7z"
+        # Use a more stable direct link for ffmpeg
+        $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.7z"
         Invoke-WebRequest -Uri $url -OutFile ffmpeg.7z
-        7z x ffmpeg.7z
-        $ffmpegDir = Get-ChildItem -Directory -Filter "ffmpeg-*" | Select-Object -First 1
-        Copy-Item "$($ffmpegDir.FullName)\bin\ffmpeg.exe" -Destination "ffmpeg.exe"
-        Copy-Item "$($ffmpegDir.FullName)\bin\ffprobe.exe" -Destination "ffprobe.exe"
+        7z x ffmpeg.7z -y
+        $ffmpegBin = Get-ChildItem -Directory -Filter "ffmpeg-*" | Select-Object -First 1
+        Copy-Item "$($ffmpegBin.FullName)\bin\ffmpeg.exe" -Destination "ffmpeg.exe"
+        Copy-Item "$($ffmpegBin.FullName)\bin\ffprobe.exe" -Destination "ffprobe.exe"
+        if (!(Test-Path "ffmpeg.exe")) { throw "FFmpeg binary not found after extraction" }
 
     - name: Prepare ffmpeg (macOS)
       if: startsWith(matrix.os, 'macos')
