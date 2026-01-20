@@ -76,10 +76,17 @@ jobs:
       run: |
         $url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20260120/mpv-dev-x86_64-20260120-git-b7e8fe9.7z"
         Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
-        7z x mpv-dev.7z -ompv
-        Copy-Item mpv/libmpv-2.dll -Destination mpv-1.dll
-        # Also copy to root for PyInstaller --add-binary
-        Copy-Item mpv-1.dll -Destination .
+        7z x mpv-dev.7z -ompv -y
+        # Look for the DLL inside the extracted folder
+        $dll = Get-ChildItem -Path mpv -Filter "libmpv-*.dll" -Recurse | Select-Object -First 1
+        if ($dll) {
+            # Rename and move to root as mpv-1.dll for python-mpv compatibility
+            Move-Item $dll.FullName -Destination "mpv-1.dll" -Force
+            Write-Host "Successfully prepared mpv-1.dll from $($dll.Name)"
+        } else {
+            throw "Could not find libmpv DLL in the downloaded archive"
+        }
+        if (!(Test-Path "mpv-1.dll")) { throw "mpv-1.dll not found in root" }
 
     - name: Install libmpv (macOS)
       if: startsWith(matrix.os, 'macos')
