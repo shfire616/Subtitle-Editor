@@ -1,0 +1,149 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+            artifact_name: Sub-Editor-Windows.zip
+            runner: windows-latest
+          - os: macos-13
+            name: macOS Intel
+            artifact_name: Sub-Editor-macOS-Intel.dmg
+            runner: macos-13
+          - os: macos-latest
+            name: macOS Apple Silicon
+            artifact_name: Sub-Editor-macOS-ARM.dmg
+            runner: macos-latest
+          - os: ubuntu-latest
+            name: Linux
+            artifact_name: Sub-Editor-Linux.tar.gz
+            runner: ubuntu-latest
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pyinstaller pillow
+
+    - name: Install libmpv (Windows)
+      if: matrix.os == 'windows-latest'
+      run: |
+        curl -L -o mpv-dev.7z https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20241103/mpv-dev-x86_64-20241103-git-1d6f8a8.7z
+        7z x mpv-dev.7z
+        copy mpv.dll libmpv-1.dll
+        dir
+
+    - name: Install libmpv (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        brew install mpv
+
+    - name: Install libmpv (Linux)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libmpv-dev ffmpeg
+
+    - name: Generate icons (Windows)
+      if: matrix.os == 'windows-latest'
+      run: |
+        python src/utils/generate_icon.py
+
+    - name: Generate icons (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        python src/utils/generate_icon.py
+        mkdir -p icon.iconset
+        sips -z 16 16     assets/icon_v1_blue.png --out icon.iconset/icon_16x16.png
+        sips -z 32 32     assets/icon_v1_blue.png --out icon.iconset/icon_16x16@2x.png
+        sips -z 32 32     assets/icon_v1_blue.png --out icon.iconset/icon_32x32.png
+        sips -z 64 64     assets/icon_v1_blue.png --out icon.iconset/icon_32x32@2x.png
+        sips -z 128 128   assets/icon_v1_blue.png --out icon.iconset/icon_128x128.png
+        sips -z 256 256   assets/icon_v1_blue.png --out icon.iconset/icon_128x128@2x.png
+        sips -z 256 256   assets/icon_v1_blue.png --out icon.iconset/icon_256x256.png
+        sips -z 512 512   assets/icon_v1_blue.png --out icon.iconset/icon_256x256@2x.png
+        sips -z 512 512   assets/icon_v1_blue.png --out icon.iconset/icon_512x512.png
+        sips -z 1024 1024 assets/icon_v1_blue.png --out icon.iconset/icon_512x512@2x.png
+        iconutil -c icns icon.iconset -o assets/icon_v1.icns
+        ls -la assets/
+
+    - name: Build with PyInstaller (Windows)
+      if: matrix.os == 'windows-latest'
+      run: |
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.ico" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv-1.dll;." src/main.py
+
+    - name: Build with PyInstaller (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
+
+    - name: Build with PyInstaller (Linux)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.png" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
+
+    - name: Package (Windows)
+      if: matrix.os == 'windows-latest'
+      run: |
+        cd dist
+        Compress-Archive -Path "Sub Editor" -DestinationPath "../${{ matrix.artifact_name }}"
+
+    - name: Create DMG (macOS)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        brew install create-dmg
+        create-dmg --volname "Sub Editor" --volicon "assets/icon_v1.icns" --window-pos 200 120 --window-size 800 400 --icon-size 100 --icon "Sub Editor.app" 200 190 --hide-extension "Sub Editor.app" --app-drop-link 600 185 "${{ matrix.artifact_name }}" "dist/Sub Editor.app" || true
+        if [ ! -f "${{ matrix.artifact_name }}" ]; then
+          hdiutil create -volname "Sub Editor" -srcfolder "dist/Sub Editor.app" -ov -format UDZO "${{ matrix.artifact_name }}"
+        fi
+
+    - name: Create tarball (Linux)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        tar -czf "${{ matrix.artifact_name }}" -C dist "Sub Editor"
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.name }}
+        path: ${{ matrix.artifact_name }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    
+    steps:
+    - name: Download all artifacts
+      uses: actions/download-artifact@v4
+      
+    - name: Create Release
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          **/*.zip
+          **/*.dmg
+          **/*.tar.gz
+        draft: false
+        prerelease: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
