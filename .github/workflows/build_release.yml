@@ -50,9 +50,6 @@ jobs:
         Get-ChildItem -Recurse mpv
         Copy-Item mpv/libmpv-2.dll -Destination libmpv-2.dll -ErrorAction SilentlyContinue
         if (!(Test-Path libmpv-2.dll)) {
-          Copy-Item mpv/libmpv.dll.a -Destination libmpv-2.dll -ErrorAction SilentlyContinue
-        }
-        if (!(Test-Path libmpv-2.dll)) {
           Get-ChildItem -Recurse mpv -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName -Destination . }
         }
         Get-ChildItem *.dll
@@ -61,6 +58,20 @@ jobs:
       if: startsWith(matrix.os, 'macos')
       run: |
         brew install mpv
+        # Find and copy libmpv for bundling
+        LIBMPV_PATH=$(brew --prefix mpv)/lib/libmpv.dylib
+        if [ -f "$LIBMPV_PATH" ]; then
+          cp "$LIBMPV_PATH" ./libmpv.dylib
+          echo "Found libmpv at $LIBMPV_PATH"
+        else
+          # Try alternative path
+          LIBMPV_PATH=$(find /opt/homebrew/lib /usr/local/lib -name "libmpv*.dylib" 2>/dev/null | head -1)
+          if [ -f "$LIBMPV_PATH" ]; then
+            cp "$LIBMPV_PATH" ./libmpv.dylib
+            echo "Found libmpv at $LIBMPV_PATH"
+          fi
+        fi
+        ls -la *.dylib || echo "No dylib found"
 
     - name: Install libmpv (Linux)
       if: matrix.os == 'ubuntu-latest'
@@ -108,7 +119,24 @@ jobs:
     - name: Build with PyInstaller (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
+        # Build with libmpv bundled if found
+        if [ -f "libmpv.dylib" ]; then
+          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." src/main.py
+        else
+          pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
+        fi
+        
+        # Copy libmpv into the app bundle Frameworks folder
+        if [ -f "libmpv.dylib" ]; then
+          mkdir -p "dist/Sub Editor.app/Contents/Frameworks"
+          cp libmpv.dylib "dist/Sub Editor.app/Contents/Frameworks/"
+          # Also copy to MacOS folder as fallback
+          cp libmpv.dylib "dist/Sub Editor.app/Contents/MacOS/"
+        fi
+        
+        # List the bundle contents
+        ls -la "dist/Sub Editor.app/Contents/MacOS/"
+        ls -la "dist/Sub Editor.app/Contents/Frameworks/" || echo "No Frameworks folder"
 
     - name: Build with PyInstaller (Linux)
       if: matrix.os == 'ubuntu-latest'
