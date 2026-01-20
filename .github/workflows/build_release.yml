@@ -126,12 +126,12 @@ jobs:
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.ico" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "mpv-1.dll;." --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." src/main.py
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.ico" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "mpv-1.dll;." --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." --runtime-hook "src/utils/runtime_hook.py" src/main.py
 
     - name: Build with PyInstaller (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:." --add-binary "ffprobe:." src/main.py
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:." --add-binary "ffprobe:." --runtime-hook "src/utils/runtime_hook.py" src/main.py
         
         # macOS specific: fix rpath and move libraries to Frameworks
         APP_NAME="Sub Editor"
