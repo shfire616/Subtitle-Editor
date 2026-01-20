@@ -128,7 +128,6 @@ def draw_v1_impact(size, name, colors):
     base_name = name.replace('.png', '')
     save_icon(image, base_name + '.png', "PNG")
     save_icon(image, base_name + '.ico', "ICO")
-    save_icon(image, base_name + '.icns', "ICNS")
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
