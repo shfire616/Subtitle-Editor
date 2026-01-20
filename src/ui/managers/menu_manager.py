@@ -98,6 +98,25 @@ class MenuManager:
         help_action.triggered.connect(self.show_help)
         help_menu.addAction(help_action)
 
+        selection_menu = menubar.addMenu("Selection")
+        
+        select_all_action = QAction("Select All", self.window)
+        select_all_action.setShortcut("Ctrl+A")
+        select_all_action.triggered.connect(self.window.shortcut_manager._select_all)
+        selection_menu.addAction(select_all_action)
+        
+        selection_menu.addSeparator()
+        
+        select_after_action = QAction("Select All After Playhead", self.window)
+        select_after_action.setShortcut("Ctrl+Shift+A")
+        select_after_action.triggered.connect(self.window.timeline.select_blocks_after_playhead)
+        selection_menu.addAction(select_after_action)
+        
+        select_before_action = QAction("Select All Before Playhead", self.window)
+        select_before_action.setShortcut("Ctrl+Shift+B")
+        select_before_action.triggered.connect(self.window.timeline.select_blocks_before_playhead)
+        selection_menu.addAction(select_before_action)
+
     def update_recent_files_menu(self):
         if not self.recent_menu: return
         self.recent_menu.clear()

@@ -82,8 +82,6 @@ class MainWindow(QMainWindow):
         self.autosave_timer.timeout.connect(self.project_controller.perform_autosave)
         self.autosave_timer.start()
 
-        self.menu_manager.create_menu_bar()
-
         # UI Construction
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -201,6 +199,8 @@ class MainWindow(QMainWindow):
         self.main_splitter.setStretchFactor(0, 3)
         self.main_splitter.setStretchFactor(1, 1)
         self.main_splitter.setSizes([900, 300])
+        
+        self.menu_manager.create_menu_bar()
         
         self.setAcceptDrops(True)
         self.restore_ui_state()
