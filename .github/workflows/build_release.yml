@@ -156,7 +156,8 @@ jobs:
     - name: Build with PyInstaller (Linux)
       if: matrix.os == 'ubuntu-latest'
       run: |
-        sudo apt-get install -y libmpv1
+        sudo apt-get update
+        sudo apt-get install -y libmpv-dev ffmpeg || sudo apt-get install -y mpv ffmpeg
         pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.png" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
 
     - name: Package (Windows)
