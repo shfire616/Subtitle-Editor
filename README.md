@@ -1,6 +1,6 @@
 # Sub Editor
 
-A professional, cross-platform subtitle editor built with Python and PyQt6, designed for efficiency and visual precision. Version 1.0.2 features enhanced list view interactions, dual-language character limits, and robust crash recovery.
+A professional, cross-platform subtitle editor built with Python and PyQt6, designed for efficiency and visual precision. Version 1.0.10 features enhanced list view interactions, dual-language character limits, and robust crash recovery.
 
 ## Key Features
 *   **Visual Timeline**: Waveform visualization, drag-and-drop editing, and professional ruler.

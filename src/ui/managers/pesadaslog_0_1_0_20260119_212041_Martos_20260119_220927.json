@@ -1,0 +1,14 @@
+[
+  {
+    "PeslogPesadaId": 0,
+    "PeslogBascula": 1,
+    "PeslogFecha": "2026-01-19T21:20:41",
+    "PeslogPuestoId": 0,
+    "PeslogTotal": 0.0,
+    "PeslogParcial": 0.0,
+    "PeslogEstadoPesada": "REPOSO",
+    "PeslogEstadoCabezal": "STOP/",
+    "PeslogComentarios": "PESANDO",
+    "PeslogExportado": "2001-01-01T00:00:00"
+  }
+]

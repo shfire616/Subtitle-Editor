@@ -11,11 +11,11 @@ def setup_canvas(size):
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     return image, painter
 
-def save_icon(image, name):
+def save_icon(image, name, format="PNG"):
     assets_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'assets')
     os.makedirs(assets_dir, exist_ok=True)
     path = os.path.join(assets_dir, name)
-    image.save(path, "PNG")
+    image.save(path, format)
     print(f"Generated: {path}")
 
 def draw_v1_impact(size, name, colors):
@@ -124,7 +124,11 @@ def draw_v1_impact(size, name, colors):
         painter.drawEllipse(QPointF(t_x, t_y), size*0.05, size*0.06)
 
     painter.end()
-    save_icon(image, name)
+    # Generate different formats
+    base_name = name.replace('.png', '')
+    save_icon(image, base_name + '.png', "PNG")
+    save_icon(image, base_name + '.ico', "ICO")
+    save_icon(image, base_name + '.icns', "ICNS")
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
