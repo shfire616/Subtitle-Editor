@@ -133,16 +133,30 @@ jobs:
       run: |
         pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:." --add-binary "ffprobe:." src/main.py
         
-        # Ensure Frameworks exists and contains libmpv
-        mkdir -p "dist/Sub Editor.app/Contents/Frameworks"
-        cp libmpv.dylib "dist/Sub Editor.app/Contents/Frameworks/"
+        # macOS specific: fix rpath and move libraries to Frameworks
+        APP_NAME="Sub Editor"
+        BUNDLE_DIR="dist/$APP_NAME.app"
+        MACOS_DIR="$BUNDLE_DIR/Contents/MacOS"
+        FRAMEWORKS_DIR="$BUNDLE_DIR/Contents/Frameworks"
         
-        # Also ensure binaries are in MacOS folder
-        cp ffmpeg ffprobe "dist/Sub Editor.app/Contents/MacOS/"
+        mkdir -p "$FRAMEWORKS_DIR"
+        cp libmpv.dylib "$FRAMEWORKS_DIR/"
+        
+        # Change the id of the dylib to be relocatable
+        chmod +w "$FRAMEWORKS_DIR/libmpv.dylib"
+        install_name_tool -id "@rpath/libmpv.dylib" "$FRAMEWORKS_DIR/libmpv.dylib"
+        
+        # Add rpath to the main executable
+        install_name_tool -add_rpath "@executable_path/../Frameworks/" "$MACOS_DIR/$APP_NAME"
+        
+        # List the bundle contents for verification
+        ls -la "$MACOS_DIR/"
+        ls -la "$FRAMEWORKS_DIR/"
 
     - name: Build with PyInstaller (Linux)
       if: matrix.os == 'ubuntu-latest'
       run: |
+        sudo apt-get install -y libmpv1
         pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.png" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
 
     - name: Package (Windows)
