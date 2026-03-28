@@ -43,7 +43,7 @@ jobs:
       if: matrix.os == 'ubuntu-latest'
       run: |
         sudo apt-get update
-        sudo apt-get install -y libmpv-dev ffmpeg
+        sudo apt-get install -y libmpv-dev ffmpeg || sudo apt-get install -y libmpv1 libmpv-dev ffmpeg
 
     - name: Install dependencies
       run: |
@@ -131,7 +131,7 @@ jobs:
     - name: Build with PyInstaller (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:." --add-binary "ffprobe:." --runtime-hook "src/utils/runtime_hook.py" src/main.py
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --osx-bundle-id "com.shfire616.sub-editor" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:." --add-binary "ffprobe:." --runtime-hook "src/utils/runtime_hook.py" src/main.py
         
         # macOS specific: fix rpath and move libraries to Frameworks
         APP_NAME="Sub Editor"
@@ -153,12 +153,26 @@ jobs:
         ls -la "$MACOS_DIR/"
         ls -la "$FRAMEWORKS_DIR/"
 
+    - name: Install libmpv (Linux)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        LIBMPV=$(find /usr/lib /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu -name "libmpv.so*" -not -name "*.a" 2>/dev/null | sort | head -1)
+        if [ -z "$LIBMPV" ]; then
+          echo "libmpv.so not found, trying libmpv.so.1"
+          LIBMPV=$(find /usr -name "libmpv.so.1" 2>/dev/null | head -1)
+        fi
+        if [ -z "$LIBMPV" ]; then
+          echo "ERROR: libmpv shared library not found"
+          find /usr -name "libmpv*" 2>/dev/null
+          exit 1
+        fi
+        echo "Found libmpv at: $LIBMPV"
+        cp "$LIBMPV" ./libmpv.so.1
+
     - name: Build with PyInstaller (Linux)
       if: matrix.os == 'ubuntu-latest'
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libmpv-dev ffmpeg || sudo apt-get install -y mpv ffmpeg
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.png" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" src/main.py
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.png" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.so.1:." --runtime-hook "src/utils/runtime_hook.py" src/main.py
 
     - name: Package (Windows)
       if: matrix.os == 'windows-latest'

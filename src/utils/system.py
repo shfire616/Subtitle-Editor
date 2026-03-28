@@ -37,3 +37,7 @@ def setup_environment():
                 os.add_dll_directory(app_root)
             except Exception:
                 pass
+
+    elif current_os == "Linux":
+        existing = os.environ.get("LD_LIBRARY_PATH", "")
+        os.environ["LD_LIBRARY_PATH"] = app_root + (":" + existing if existing else "")

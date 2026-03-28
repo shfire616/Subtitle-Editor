@@ -128,7 +128,7 @@ class VideoPlayer(QWidget):
             if is_macos:
                 mpv_options["vo"] = "libmpv"
             elif sys.platform == "linux":
-                mpv_options["vo"] = "x11"
+                mpv_options["vo"] = "gpu"
                 mpv_options["wid"] = str(int(self.mpv_container.winId()))
             elif sys.platform == "win32":
                 mpv_options["vo"] = "gpu"
