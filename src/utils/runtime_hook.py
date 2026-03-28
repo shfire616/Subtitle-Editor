@@ -27,25 +27,28 @@ if getattr(sys, 'frozen', False):
     # PyInstaller temp folder
     bundle_dir = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
     
+    bin_dir = os.path.join(bundle_dir, 'bin')
+
     # 1. Update PATH for Windows (so ctypes.util.find_library can find mpv-1.dll)
     if os.name == 'nt':
-        os.environ["PATH"] = bundle_dir + os.pathsep + os.environ.get("PATH", "")
-        # For Python 3.8+, we also need add_dll_directory
+        os.environ["PATH"] = bundle_dir + os.pathsep + bin_dir + os.pathsep + os.environ.get("PATH", "")
         if hasattr(os, 'add_dll_directory'):
             try:
                 os.add_dll_directory(bundle_dir)
             except Exception:
                 pass
 
-    # 2. Update DYLD_LIBRARY_PATH for macOS
+    # 2. Update DYLD_LIBRARY_PATH and PATH for macOS
     elif sys.platform == 'darwin':
-        # Add both root and Frameworks as fallback
         frameworks_dir = os.path.join(bundle_dir, 'Contents', 'Frameworks')
         lib_paths = [bundle_dir, frameworks_dir]
         existing = os.environ.get("DYLD_LIBRARY_PATH", "")
         os.environ["DYLD_LIBRARY_PATH"] = ":".join(lib_paths) + (":" + existing if existing else "")
+        # ffmpeg/ffprobe live in bin/ to avoid name clash with ffmpeg-python module
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
 
-    # 3. Update LD_LIBRARY_PATH for Linux
+    # 3. Update LD_LIBRARY_PATH and PATH for Linux
     else:
         existing = os.environ.get("LD_LIBRARY_PATH", "")
         os.environ["LD_LIBRARY_PATH"] = bundle_dir + (":" + existing if existing else "")
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")

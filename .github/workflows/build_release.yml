@@ -131,7 +131,7 @@ jobs:
     - name: Build with PyInstaller (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --osx-bundle-id "com.shfire616.sub-editor" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:." --add-binary "ffprobe:." --runtime-hook "src/utils/runtime_hook.py" src/main.py
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --osx-bundle-id "com.shfire616.sub-editor" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:bin" --add-binary "ffprobe:bin" --runtime-hook "src/utils/runtime_hook.py" src/main.py
         
         # macOS specific: fix rpath and move libraries to Frameworks
         APP_NAME="Sub Editor"
@@ -172,7 +172,7 @@ jobs:
     - name: Build with PyInstaller (Linux)
       if: matrix.os == 'ubuntu-latest'
       run: |
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.png" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.so.1:." --runtime-hook "src/utils/runtime_hook.py" src/main.py
+        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.png" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.so.1:." --add-binary "$(which ffmpeg):bin" --add-binary "$(which ffprobe):bin" --runtime-hook "src/utils/runtime_hook.py" src/main.py
 
     - name: Package (Windows)
       if: matrix.os == 'windows-latest'
