@@ -1,9 +1,9 @@
-from PyQt6.QtWidgets import (QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, 
+import time
+from PyQt6.QtWidgets import (QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
                              QStyledItemDelegate, QLineEdit, QApplication)
 from PyQt6.QtGui import QCursor, QColor, QBrush
-from PyQt6.QtCore import Qt, pyqtSignal, QEvent
+from PyQt6.QtCore import Qt, pyqtSignal
 from core.subtitle_parser import SubtitleParser
-import time
 
 class SmartLineEdit(QLineEdit):
     """
@@ -58,13 +58,13 @@ class SubtitleDelegate(QStyledItemDelegate):
         # We assume self.parent() is the SubtitleListWidget
         if isinstance(self.parent(), SubtitleListWidget):
             editor.split_needed.connect(
-                lambda pos: self.parent().handle_split_request(index.row(), pos)
+                lambda pos: self.parent().split_requested.emit(index.row(), pos)
             )
             editor.merge_needed.connect(
-                lambda: self.parent().handle_merge_request(index.row())
+                lambda: self.parent().merge_requested.emit(index.row())
             )
             editor.merge_next_needed.connect(
-                lambda: self.parent().handle_merge_next_request(index.row())
+                lambda: self.parent().merge_next_requested.emit(index.row())
             )
             
         return editor
@@ -258,12 +258,10 @@ class SubtitleListWidget(QTableWidget):
             
             # Start
             item_start = QTableWidgetItem(SubtitleParser.seconds_to_time(sub.start_time))
-            # item_start.setFlags(item_start.flags() ^ Qt.ItemFlag.ItemIsEditable) # Now Editable
             self.setItem(row, 1, item_start)
             
             # End
             item_end = QTableWidgetItem(SubtitleParser.seconds_to_time(sub.end_time))
-            # item_end.setFlags(item_end.flags() ^ Qt.ItemFlag.ItemIsEditable) # Now Editable
             self.setItem(row, 2, item_end)
             
             # Text
@@ -323,15 +321,6 @@ class SubtitleListWidget(QTableWidget):
             # Ensure visible
             self.scrollToItem(self.item(index, 0))
             self._is_updating = False
-
-    def handle_split_request(self, row, cursor_pos):
-        self.split_requested.emit(row, cursor_pos)
-
-    def handle_merge_request(self, row):
-        self.merge_requested.emit(row)
-
-    def handle_merge_next_request(self, row):
-        self.merge_next_requested.emit(row)
 
     def set_font_size(self, size):
         font = self.font()

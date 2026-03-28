@@ -1,6 +1,6 @@
 import sys
 import os
-from PyQt6.QtGui import QImage, QPainter, QColor, QPen, QBrush, QLinearGradient, QRadialGradient, QPainterPath, QFont
+from PyQt6.QtGui import QImage, QPainter, QColor, QBrush, QRadialGradient, QPainterPath
 from PyQt6.QtCore import Qt, QPointF, QRectF
 from PyQt6.QtWidgets import QApplication
 

@@ -1,7 +1,6 @@
-from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsLineItem, QFrame
-from PyQt6.QtCore import Qt, QRectF, pyqtSignal, QPointF, QPoint, QRect
-from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QTransform, QPainterPath, QFont
-import numpy as np
+from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QFrame
+from PyQt6.QtCore import Qt, QRectF, pyqtSignal, QPointF
+from PyQt6.QtGui import QPen, QColor, QBrush, QPainter, QPainterPath
 from ui.widgets.subtitle_item import SubtitleItem, SplitOverlay
 from ui.widgets.time_scrollbar import TimeScrollBar
 import time
@@ -325,15 +324,10 @@ class TimelineView(QGraphicsView):
         else:
             # Exiting Split Mode
             self.setCursor(Qt.CursorShape.ArrowCursor)
-            
+
             if self.locked_split_item:
                 self.locked_split_item.set_split_mode(False)
                 self.locked_split_item = None
-            
-            # Ensure all items are reset
-            for item in self.scene.items():
-                if isinstance(item, SubtitleItem):
-                    item.set_split_mode(False)
 
     def wheelEvent(self, event):
         """
@@ -398,8 +392,6 @@ class TimelineView(QGraphicsView):
             
             pixels_per_sec = len(self.waveform_data) / self.duration_seconds
             target_time = target_x / pixels_per_sec
-            
-            print(f"Right-Click at: {target_time:.2f}s")
             
             all_subs = [i for i in self.scene.items() if isinstance(i, SubtitleItem)]
             if not all_subs:

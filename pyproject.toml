@@ -1,0 +1,29 @@
+[project]
+name = "sub-editor"
+version = "0.1.0"
+description = "A professional, cross-platform subtitle editor built with Python and PyQt6"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pyqt6==6.9.1",
+    "python-mpv>=1.0.0",
+    "numpy>=1.26.0",
+    "ffmpeg-python>=0.2.0",
+]
+
+[project.scripts]
+sub-editor = "src.main:main"
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.19.0",
+    "ruff>=0.15.8",
+]
+
+[tool.ruff.lint]
+ignore = [
+    "E401",   # multiple imports on one line
+    "E402",   # module level import not at top (intentional for platform checks)
+    "E701",   # multiple statements on one line (colon) — used for guard clauses
+    "E702",   # multiple statements on one line (semicolon) — used for compact logic
+]

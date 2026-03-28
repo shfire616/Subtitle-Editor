@@ -52,11 +52,10 @@ def create_icns(png_path, output_icns_path):
 if __name__ == "__main__":
     # Ensure dependencies
     try:
-        import PIL
+        import PIL  # noqa: F401
     except ImportError:
         print("Installing Pillow...")
         subprocess.check_call([sys.executable, "-m", "pip", "install", "Pillow"])
-        import PIL
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(os.path.dirname(base_dir))

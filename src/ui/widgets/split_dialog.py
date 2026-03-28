@@ -1,5 +1,4 @@
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QLineEdit, QDialogButtonBox
-from PyQt6.QtCore import Qt
 
 class SplitDialog(QDialog):
     def __init__(self, text, parent=None):

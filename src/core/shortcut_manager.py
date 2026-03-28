@@ -1,6 +1,5 @@
 from PyQt6.QtGui import QShortcut
 from PyQt6.QtGui import QKeySequence
-from PyQt6.QtCore import Qt
 
 class ShortcutManager:
     def __init__(self, main_window):

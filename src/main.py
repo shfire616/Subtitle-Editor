@@ -4,7 +4,6 @@ setup_environment()
 import sys
 import os
 import locale
-import time
 
 # macOS specific: ensure libmpv is found in Homebrew paths
 if sys.platform == 'darwin':
@@ -12,7 +11,7 @@ if sys.platform == 'darwin':
 
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
                              QPushButton, QHBoxLayout, QSplitter, QComboBox, 
-                             QLabel, QMessageBox, QFileDialog)
+                             QLabel, QFileDialog)
 from PyQt6.QtGui import QFont
 from PyQt6.QtCore import Qt, QTimer, QSettings
 
@@ -24,7 +23,6 @@ from ui.widgets.custom_splitter import NoDragSplitter
 from ui.widgets.subtitle_edit_field import SubtitleEditField
 from core.history_manager import HistoryManager
 from core.shortcut_manager import ShortcutManager
-from utils.system import setup_environment
 
 # Controllers & Managers
 from ui.managers.menu_manager import MenuManager
@@ -293,7 +291,7 @@ class MainWindow(QMainWindow):
         autosave_path = os.path.join(temp_dir, "autosave.sep")
         if os.path.exists(autosave_path):
             try: os.remove(autosave_path)
-            except: pass
+            except Exception: pass
         super().closeEvent(event)
 
     def dragEnterEvent(self, event):
@@ -457,7 +455,7 @@ class MainWindow(QMainWindow):
             speeds = [float(s.replace("x", "")) for s in self.speed_options]
             nearest = min(speeds, key=lambda s: abs(s - target))
             self.combo_speed.setCurrentIndex(speeds.index(nearest))
-        except: pass
+        except Exception: pass
 
     # Wrapper for SearchManager
     def show_find_replace(self): self.search_manager.show_find_replace()
@@ -477,7 +475,7 @@ def main():
     setup_environment()
     app = QApplication(sys.argv)
     try: locale.setlocale(locale.LC_NUMERIC, 'C')
-    except: pass
+    except Exception: pass
     
     app.setApplicationName("Sub Editor")
     font = QFont()

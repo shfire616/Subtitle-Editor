@@ -5,7 +5,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
 def convert_to_ico(source_png, target_ico):
-    app = QApplication(sys.argv)
+    QApplication(sys.argv)
     
     image = QImage(source_png)
     if image.isNull():

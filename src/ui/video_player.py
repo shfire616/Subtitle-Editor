@@ -4,7 +4,7 @@ import time
 import locale
 
 import mpv
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QMessageBox
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QMessageBox
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer, QPoint
 from PyQt6.QtGui import QFont
 
@@ -78,14 +78,6 @@ class VideoPlayer(QWidget):
         self._pre_roll_end_ts = 0.0
         self.pre_roll_base_ms = int(os.environ.get("SUBEDITOR_PRE_ROLL_MS", "300"))
         self.pre_roll_timeout_ms = int(os.environ.get("SUBEDITOR_PRE_ROLL_TIMEOUT_MS", "1500"))
-        self._drift_active = False
-        self._drift_target_ms = 0
-        self._drift_timeout_ts = 0.0
-        self._drift_auto_pause = True
-        self._drift_start_ts = 0.0
-        self._drift_start_ms = 0
-        self._drift_expected_ms = 0.0
-        
         self.mpv_gl_widget = None
         
         # Font settings
@@ -285,14 +277,6 @@ class VideoPlayer(QWidget):
         except Exception:
             return False
 
-    def measure_drift(self, auto_pause=True):
-        """Deprecated: Drift measurement removed."""
-        pass
-
-    def start_drift_measure(self, target_ms):
-        """Deprecated: Drift measurement removed."""
-        pass
-
     def _start_pre_roll(self, target_ms):
         if not self.player:
             return
@@ -346,15 +330,6 @@ class VideoPlayer(QWidget):
                     player.mute = False
             except Exception:
                 pass
-
-    def _check_drift(self, current_ms):
-        pass
-
-    def _check_drift_timeout(self):
-        pass
-
-    def _finish_drift(self, success, delta_ms=0, reason=""):
-        pass
 
     def get_current_time(self):
         return self._cached_pos

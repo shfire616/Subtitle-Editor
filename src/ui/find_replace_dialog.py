@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QLineEdit, QPushButton, QCheckBox, QMessageBox)
+                             QLineEdit, QPushButton, QCheckBox)
 from PyQt6.QtCore import Qt, pyqtSignal
 
 class FindReplaceDialog(QDialog):

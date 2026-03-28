@@ -1,6 +1,5 @@
-from PyQt6.QtWidgets import QMenu, QMessageBox
+from PyQt6.QtWidgets import QMessageBox
 from PyQt6.QtGui import QAction
-from PyQt6.QtCore import QSettings
 import os
 from ui.dialogs.max_chars_dialog import MaxCharsDialog
 from ui.dialogs.font_settings_dialog import FontSettingsDialog

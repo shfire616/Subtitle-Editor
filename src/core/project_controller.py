@@ -180,7 +180,7 @@ class ProjectController:
             
             try:
                 os.remove(autosave_path)
-            except:
+            except Exception:
                 pass
 
     def import_srt_dialog(self):

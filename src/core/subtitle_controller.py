@@ -49,8 +49,8 @@ class SubtitleController:
         first.text = sep.join(texts)
         first.end_time = last.end_time
         
-        for i in selected[1:]: 
-            if i.subtitle in self.window.subtitles: self.window.subtitles.remove(i.subtitle)
+        to_remove = {i.subtitle for i in selected[1:]}
+        self.window.subtitles = [s for s in self.window.subtitles if s not in to_remove]
             
         for i, s in enumerate(self.window.subtitles): s.index = i + 1
         self.window.timeline.set_subtitles(self.window.subtitles)

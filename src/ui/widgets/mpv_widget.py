@@ -1,7 +1,6 @@
-from PyQt6.QtWidgets import QApplication
 from PyQt6.QtOpenGLWidgets import QOpenGLWidget
 from PyQt6.QtGui import QOpenGLContext
-from PyQt6.QtCore import pyqtSignal, QMetaObject, QByteArray
+from PyQt6.QtCore import pyqtSignal, QByteArray
 import mpv
 
 class MpvWidget(QOpenGLWidget):

@@ -34,7 +34,6 @@ class AudioProcessor:
                 return 44100, np.zeros((0, 2)), 0.0
 
             sample_rate = int(audio_stream.get('sample_rate', 44100))
-            channels = int(audio_stream.get('channels', 2))
 
             # 2. Extract Raw PCM data using FFmpeg pipe
             # We convert to mono (ac=1) to simplify visualization
