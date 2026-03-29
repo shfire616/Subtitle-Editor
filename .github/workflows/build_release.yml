@@ -200,6 +200,7 @@ jobs:
       with:
         name: ${{ matrix.name }}
         path: ${{ matrix.artifact_name }}
+        retention-days: 1
 
   release:
     needs: build
