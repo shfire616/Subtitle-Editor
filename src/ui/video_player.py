@@ -296,7 +296,10 @@ class VideoPlayer(QWidget):
                 self.player.speed = self._playback_rate
         except Exception:
             pass
-        self.player.pause = False
+        try:
+            self.player.pause = False
+        except Exception:
+            pass
 
     def set_pre_roll_settings(self, base_ms, timeout_ms):
         try:
@@ -370,24 +373,27 @@ class VideoPlayer(QWidget):
                 self.subtitle_overlay.hide()
 
     def _update_overlay_geometry(self):
-        self._update_overlay_visibility()
-        if not self.subtitle_overlay.isVisible(): 
-            return
+        try:
+            self._update_overlay_visibility()
+            if not self.subtitle_overlay.isVisible():
+                return
 
-        rect = self.video_container.geometry()
-        if rect.height() > 0:
-            target_size = max(12, int(rect.height() * self._base_font_ratio))
-            self.subtitle_overlay.set_text(self._current_text, target_size, self._base_font_weight, self._base_font_family)
+            rect = self.video_container.geometry()
+            if rect.height() > 0:
+                target_size = max(12, int(rect.height() * self._base_font_ratio))
+                self.subtitle_overlay.set_text(self._current_text, target_size, self._base_font_weight, self._base_font_family)
 
-        global_pos = self.video_container.mapToGlobal(QPoint(0, 0))
-        width = self.video_container.width()
-        height = self.video_container.height()
-        overlay_w = self.subtitle_overlay.width()
-        overlay_h = self.subtitle_overlay.height()
-        
-        center_x = global_pos.x() + (width // 2) - (overlay_w // 2)
-        bottom_y = global_pos.y() + height - overlay_h - 30
-        self.subtitle_overlay.move(center_x, bottom_y)
+            global_pos = self.video_container.mapToGlobal(QPoint(0, 0))
+            width = self.video_container.width()
+            height = self.video_container.height()
+            overlay_w = self.subtitle_overlay.width()
+            overlay_h = self.subtitle_overlay.height()
+
+            center_x = global_pos.x() + (width // 2) - (overlay_w // 2)
+            bottom_y = global_pos.y() + height - overlay_h - 30
+            self.subtitle_overlay.move(center_x, bottom_y)
+        except Exception:
+            pass
 
     def closeEvent(self, event):
         if self.mpv_gl_widget:

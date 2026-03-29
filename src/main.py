@@ -124,11 +124,13 @@ class MainWindow(QMainWindow):
         controls_layout = QHBoxLayout()
         self.btn_play = QPushButton("Play/Pause")
         self.btn_play.clicked.connect(self.player.toggle_pause)
-        
+        self.btn_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
         self.btn_audio_only = QPushButton("Audio-Only: Off")
         self.btn_audio_only.setCheckable(True)
         self.btn_audio_only.setToolTip("Use extracted audio-only playback for tighter timing")
         self.btn_audio_only.toggled.connect(self.audio_controller.toggle_audio_only)
+        self.btn_audio_only.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         
         self.lbl_speed = QLabel("Speed:")
         self.combo_speed = QComboBox()
@@ -287,7 +289,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("list_view_visible", self.list_view.isVisible())
         self.settings.setValue("clean_exit", True)
         
-        temp_dir = os.path.join(os.getcwd(), "temp")
+        temp_dir = os.path.join(os.path.expanduser("~"), ".subeditor_autosave")
         autosave_path = os.path.join(temp_dir, "autosave.sep")
         if os.path.exists(autosave_path):
             try: os.remove(autosave_path)

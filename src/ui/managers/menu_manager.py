@@ -12,7 +12,7 @@ class MenuManager:
         self.recent_menu = None
         self.action_merge_space = None
         # Versions
-        self.VERSION = "1.0.17"
+        self.VERSION = "1.0.25"
         self.COPYRIGHT = "Copyright © 2025 William Tam"
 
     def create_menu_bar(self):
@@ -49,7 +49,7 @@ class MenuManager:
         import_srt_action.triggered.connect(self.window.project_controller.import_srt_dialog)
         file_menu.addAction(import_srt_action)
         
-        export_action = QAction("Export Final SRT...", self.window)
+        export_action = QAction("Export SRT...", self.window)
         export_action.triggered.connect(self.window.project_controller.export_final_srt)
         file_menu.addAction(export_action)
         

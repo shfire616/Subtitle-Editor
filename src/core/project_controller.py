@@ -11,6 +11,8 @@ class ProjectController:
 
     def handle_file_open(self, file_path):
         file_path = str(file_path) # Ensure it's string (dragging drops QUrl sometimes converted)
+        if not file_path:
+            return
         ext = os.path.splitext(file_path)[1].lower()
         if file_path.endswith('.sep'):
             self.load_project(file_path)
