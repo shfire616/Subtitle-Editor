@@ -208,6 +208,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.restore_ui_state()
         self.apply_ui_font()
+        self._setup_button_styles()
 
         # Toast
         self._toast = QLabel(self)
@@ -263,6 +264,58 @@ class MainWindow(QMainWindow):
             if widget == self.list_view: continue
             widget.setFont(font)
         if hasattr(self, 'edit_field'): self.edit_field.setFont(font)
+
+    def _setup_button_styles(self):
+        self.btn_play.setStyleSheet("""
+            QPushButton {
+                background-color: #3B82F6;
+                color: white;
+                border: none;
+                border-radius: 5px;
+                padding: 5px 16px;
+                min-height: 24px;
+            }
+            QPushButton:hover { background-color: #2563EB; }
+            QPushButton:pressed { background-color: #1D4ED8; }
+        """)
+        self.btn_audio_only.setStyleSheet("""
+            QPushButton {
+                background-color: #52525B;
+                color: #E4E4E7;
+                border: none;
+                border-radius: 5px;
+                padding: 5px 12px;
+                min-height: 24px;
+            }
+            QPushButton:hover { background-color: #3F3F46; }
+            QPushButton:checked { background-color: #16A34A; color: white; }
+            QPushButton:checked:hover { background-color: #15803D; }
+        """)
+        secondary = """
+            QPushButton {
+                background-color: #52525B;
+                color: #E4E4E7;
+                border: none;
+                border-radius: 5px;
+                padding: 5px 12px;
+                min-height: 24px;
+            }
+            QPushButton:hover { background-color: #3F3F46; }
+            QPushButton:pressed { background-color: #27272A; }
+        """
+        self.btn_auto_format.setStyleSheet(secondary)
+        self.btn_find_replace.setStyleSheet(secondary)
+        self.btn_toggle_list.setStyleSheet("""
+            QPushButton {
+                background-color: #52525B;
+                color: #A1A1AA;
+                border: none;
+                border-radius: 5px;
+                padding: 5px 4px;
+                min-height: 24px;
+            }
+            QPushButton:hover { background-color: #3F3F46; color: #E4E4E7; }
+        """)
 
     def update_window_title(self):
         base = os.path.basename(self.current_file_path) if self.current_file_path else "Untitled"

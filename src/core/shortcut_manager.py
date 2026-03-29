@@ -34,6 +34,9 @@ class ShortcutManager:
         # Navigation shortcuts
         self._add_shortcut("T", self.main_window.toggle_list_view, "Toggle list view")
 
+        # Export shortcut
+        self._add_shortcut("Ctrl+E", self.main_window.project_controller.export_final_srt, "Export SRT")
+
         # Speed shortcuts
         self._add_shortcut("K", lambda: self.main_window.nudge_speed(-0.25), "Decrease speed")
         self._add_shortcut("L", lambda: self.main_window.nudge_speed(0.25), "Increase speed")

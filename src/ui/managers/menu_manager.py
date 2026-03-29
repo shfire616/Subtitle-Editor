@@ -50,6 +50,7 @@ class MenuManager:
         file_menu.addAction(import_srt_action)
         
         export_action = QAction("Export SRT...", self.window)
+        export_action.setShortcut("Ctrl+E")
         export_action.triggered.connect(self.window.project_controller.export_final_srt)
         file_menu.addAction(export_action)
         
@@ -209,6 +210,7 @@ class MenuManager:
 
     def show_help(self):
         msg = ("Shortcuts:\nSpace: Play/Pause\nS: Split\nD: Add Blank\n"
-               "Ctrl+M: Merge\nCtrl+F: Find/Replace\nCtrl+Z/Y: Undo/Redo\n"
-               "Ctrl+A: Select All\nT: Toggle List\nK/L: Speed -/+\nDel: Delete")
+               "Ctrl+M: Merge\nCtrl+F: Find/Replace\nCtrl+E: Export SRT\n"
+               "Ctrl+Z/Y: Undo/Redo\nCtrl+A: Select All\n"
+               "T: Toggle List\nK/L: Speed -/+\nDel: Delete")
         QMessageBox.information(self.window, "Controls", msg)
