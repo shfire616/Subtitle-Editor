@@ -79,7 +79,7 @@ class MainWindow(QMainWindow):
 
         # Auto-Save
         self.autosave_timer = QTimer(self)
-        self.autosave_timer.interval = 60000 
+        self.autosave_timer.setInterval(60000)
         self.autosave_timer.timeout.connect(self.project_controller.perform_autosave)
         self.autosave_timer.start()
 

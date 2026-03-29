@@ -145,10 +145,10 @@ class ProjectController:
 
     def perform_autosave(self):
         if self.window.is_dirty and self.window.subtitles:
-            temp_dir = os.path.join(os.getcwd(), "temp")
-            os.makedirs(temp_dir, exist_ok=True)
-            autosave_path = os.path.join(temp_dir, "autosave.sep")
             try:
+                temp_dir = os.path.join(os.path.expanduser("~"), ".subeditor_autosave")
+                os.makedirs(temp_dir, exist_ok=True)
+                autosave_path = os.path.join(temp_dir, "autosave.sep")
                 vid_path = self.window.video_path if hasattr(self.window, 'video_path') else None
                 playhead_time, timeline_zoom = self.window._capture_view_state()
                 SubtitleParser.save_project(
@@ -162,7 +162,7 @@ class ProjectController:
                 print(f"Auto-save failed: {e}")
 
     def check_autosave_recovery(self):
-        temp_dir = os.path.join(os.getcwd(), "temp")
+        temp_dir = os.path.join(os.path.expanduser("~"), ".subeditor_autosave")
         autosave_path = os.path.join(temp_dir, "autosave.sep")
         
         if os.path.exists(autosave_path):
