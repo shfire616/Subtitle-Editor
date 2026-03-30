@@ -1,5 +1,7 @@
 # Sub Editor
 
+<img src="docs/banner.png" alt="Sub Editor" width="100%"/>
+
 **A fast, visual subtitle editor built for people who care about timing.**
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
@@ -33,6 +35,14 @@ Most subtitle tools force you to work blind — you type text into a table and g
 - **Tired of** losing work when the app crashes? Auto-save runs in the background every minute.
 
 Sub Editor is for translators, video editors, and content creators who need to produce clean, well-timed subtitles — without fighting their tools.
+
+---
+
+## Interface
+
+<img src="docs/ui_mockup.png" alt="Sub Editor Interface" width="100%"/>
+
+*Video player with live subtitle overlay · Waveform timeline with subtitle blocks · List view with character limit warnings*
 
 ---
 
