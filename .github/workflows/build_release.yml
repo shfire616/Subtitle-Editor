@@ -21,7 +21,7 @@ jobs:
             runner: macos-latest
           - os: ubuntu-latest
             name: Linux
-            artifact_name: Sub-Editor-Linux.tar.gz
+            artifact_name: Sub-Editor-Linux.deb
             runner: ubuntu-latest
 
     runs-on: ${{ matrix.runner }}
@@ -184,10 +184,59 @@ jobs:
           hdiutil create -volname "Sub Editor" -srcfolder "dist/Sub Editor.app" -ov -format UDZO "${{ matrix.artifact_name }}"
         fi
 
-    - name: Create tarball (Linux)
+    - name: Create .deb package (Linux)
       if: matrix.os == 'ubuntu-latest'
       run: |
-        tar -czf "${{ matrix.artifact_name }}" -C dist "Sub Editor"
+        BUNDLE_DIR="dist/Sub Editor"
+        VERSION="${GITHUB_REF_NAME#v}"
+
+        # Install and bundle xcb libs that Qt needs but may be missing on end-user systems
+        sudo apt-get install -y libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 \
+          libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0
+        mkdir -p "$BUNDLE_DIR/_syslibs"
+        for lib in libxcb-cursor libxcb-xinerama libxcb-icccm libxcb-image \
+                   libxcb-keysyms libxcb-randr libxcb-render-util libxcb-shape; do
+          found=$(find /usr/lib /lib -name "${lib}.so*" -not -name "*.a" 2>/dev/null | head -1)
+          [ -n "$found" ] && cp "$found" "$BUNDLE_DIR/_syslibs/" && echo "Bundled $found" || true
+        done
+
+        # Build .deb structure
+        DEB="deb_build"
+        mkdir -p "$DEB/DEBIAN" "$DEB/opt/sub-editor" "$DEB/usr/bin" \
+                 "$DEB/usr/share/applications" "$DEB/usr/share/pixmaps"
+
+        cp -r "$BUNDLE_DIR/." "$DEB/opt/sub-editor/"
+
+        cat > "$DEB/DEBIAN/control" <<EOF
+Package: sub-editor
+Version: $VERSION
+Architecture: amd64
+Maintainer: shfire616 <69119639+shfire616@users.noreply.github.com>
+Depends: libgl1, libegl1
+Description: Sub Editor
+ A subtitle editing tool with video playback and waveform support.
+EOF
+
+        cat > "$DEB/usr/bin/sub-editor" <<'SCRIPT'
+#!/bin/bash
+export LD_LIBRARY_PATH="/opt/sub-editor/_syslibs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "/opt/sub-editor/Sub Editor" "$@"
+SCRIPT
+        chmod +x "$DEB/usr/bin/sub-editor"
+
+        cat > "$DEB/usr/share/applications/sub-editor.desktop" <<'DESKTOP'
+[Desktop Entry]
+Name=Sub Editor
+Exec=sub-editor %f
+Icon=sub-editor
+Type=Application
+Categories=AudioVideo;Video;
+MimeType=video/mp4;video/x-matroska;video/quicktime;application/x-subrip;
+DESKTOP
+
+        cp assets/icon_v1_blue.png "$DEB/usr/share/pixmaps/sub-editor.png"
+
+        dpkg-deb --build --root-owner-group "$DEB" "${{ matrix.artifact_name }}"
 
     - name: Upload to Release
       uses: softprops/action-gh-release@v2
