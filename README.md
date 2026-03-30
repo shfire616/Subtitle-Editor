@@ -12,15 +12,31 @@ A professional, cross-platform subtitle editor built with Python and PyQt6, desi
 - **Crash Protection**: Auto-save recovery and unsaved changes protection
 - **Performance**: High-speed waveform rendering with NumPy and mpv engine
 
-## Download
+## Download & Install
 
-Pre-built binaries for each platform are available on the [Releases](../../releases) page:
+Pre-built binaries for each platform are available on the [Releases](../../releases) page.
 
-| Platform | File |
-|----------|------|
-| macOS (Apple Silicon) | `Sub-Editor-macOS-ARM.dmg` |
-| Windows (x64) | `Sub-Editor-Windows.zip` |
-| Linux (Ubuntu / Linux Mint) | `Sub-Editor-Linux.tar.gz` |
+### macOS (Apple Silicon)
+
+1. Download `Sub-Editor-macOS-ARM.dmg`
+2. Open the DMG and drag **Sub Editor** into your Applications folder
+3. On first launch, right-click the app → **Open** (macOS may block unsigned apps)
+
+### Windows (x64)
+
+1. Download `Sub-Editor-Windows.zip`
+2. Extract the zip and run `Sub Editor.exe` inside the extracted folder
+
+### Linux (Ubuntu / Debian)
+
+1. Download `Sub-Editor-Linux.deb`
+2. Install:
+   ```bash
+   sudo apt install ./Sub-Editor-Linux.deb
+   ```
+3. Launch from your app menu or run `sub-editor` in terminal
+
+All required libraries (libmpv, ffmpeg, xcb) are bundled — no extra packages needed.
 
 ## Running from Source
 
@@ -89,6 +105,8 @@ uv automatically creates a virtual environment and installs all dependencies fro
 | `Delete` | Merge with Next (cursor at end) |
 | `D` | Add Blank Subtitle at playhead |
 | `Cmd/Ctrl + M` | Merge Selected blocks |
+| `Cmd/Ctrl + E` | Export SRT |
+| `Cmd/Ctrl + F` | Find & Replace |
 | `Cmd/Ctrl + Z / Y` | Undo / Redo |
 | `Cmd/Ctrl + = / -` | Zoom Timeline In / Out |
 | `T` | Toggle List View |
