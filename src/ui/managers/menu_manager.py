@@ -206,7 +206,14 @@ class MenuManager:
             self.window.player.set_pre_roll_settings(pre_roll_ms, pre_roll_timeout_ms)
 
     def show_about(self):
-        QMessageBox.about(self.window, "About Sub Editor", f"Sub Editor v{self.VERSION}\n{self.COPYRIGHT}")
+        msg = (
+            f"Sub Editor  v{self.VERSION}\n"
+            f"{self.COPYRIGHT}\n\n"
+            "A fast, visual subtitle editor with waveform timeline.\n"
+            "Built by a real subtitle editor — for people who care about timing.\n\n"
+            "github.com/shfire616/Subtitle-Editor"
+        )
+        QMessageBox.about(self.window, "About Sub Editor", msg)
 
     def show_help(self):
         msg = ("Shortcuts:\nSpace: Play/Pause\nS: Split\nD: Add Blank\n"
