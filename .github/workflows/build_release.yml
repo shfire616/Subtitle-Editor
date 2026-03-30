@@ -190,7 +190,7 @@ jobs:
         BUNDLE_DIR="dist/Sub Editor"
         VERSION="${GITHUB_REF_NAME#v}"
 
-        # Install and bundle xcb libs that Qt needs but may be missing on end-user systems
+        # Bundle xcb libs that Qt needs but may be missing on end-user systems
         sudo apt-get install -y libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 \
           libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0
         mkdir -p "$BUNDLE_DIR/_syslibs"
@@ -207,32 +207,33 @@ jobs:
 
         cp -r "$BUNDLE_DIR/." "$DEB/opt/sub-editor/"
 
-        cat > "$DEB/DEBIAN/control" <<EOF
-Package: sub-editor
-Version: $VERSION
-Architecture: amd64
-Maintainer: shfire616 <69119639+shfire616@users.noreply.github.com>
-Depends: libgl1, libegl1
-Description: Sub Editor
- A subtitle editing tool with video playback and waveform support.
-EOF
+        # Use printf to avoid heredoc YAML indentation issues
+        printf '%s\n' \
+          "Package: sub-editor" \
+          "Version: $VERSION" \
+          "Architecture: amd64" \
+          "Maintainer: shfire616 <69119639+shfire616@users.noreply.github.com>" \
+          "Depends: libgl1, libegl1" \
+          "Description: Sub Editor" \
+          " A subtitle editing tool with video playback and waveform support." \
+          > "$DEB/DEBIAN/control"
 
-        cat > "$DEB/usr/bin/sub-editor" <<'SCRIPT'
-#!/bin/bash
-export LD_LIBRARY_PATH="/opt/sub-editor/_syslibs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "/opt/sub-editor/Sub Editor" "$@"
-SCRIPT
+        printf '%s\n' \
+          '#!/bin/bash' \
+          'export LD_LIBRARY_PATH="/opt/sub-editor/_syslibs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"' \
+          'exec "/opt/sub-editor/Sub Editor" "$@"' \
+          > "$DEB/usr/bin/sub-editor"
         chmod +x "$DEB/usr/bin/sub-editor"
 
-        cat > "$DEB/usr/share/applications/sub-editor.desktop" <<'DESKTOP'
-[Desktop Entry]
-Name=Sub Editor
-Exec=sub-editor %f
-Icon=sub-editor
-Type=Application
-Categories=AudioVideo;Video;
-MimeType=video/mp4;video/x-matroska;video/quicktime;application/x-subrip;
-DESKTOP
+        printf '%s\n' \
+          '[Desktop Entry]' \
+          'Name=Sub Editor' \
+          'Exec=sub-editor %f' \
+          'Icon=sub-editor' \
+          'Type=Application' \
+          'Categories=AudioVideo;Video;' \
+          'MimeType=video/mp4;video/x-matroska;video/quicktime;application/x-subrip;' \
+          > "$DEB/usr/share/applications/sub-editor.desktop"
 
         cp assets/icon_v1_blue.png "$DEB/usr/share/pixmaps/sub-editor.png"
 
