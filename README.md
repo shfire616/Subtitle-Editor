@@ -1,58 +1,81 @@
 # Sub Editor
 
-A professional, cross-platform subtitle editor built with Python and PyQt6, designed for efficiency and visual precision.
+**A fast, visual subtitle editor built for people who care about timing.**
 
-## Key Features
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](../../releases)
+[![Windows](https://img.shields.io/badge/Windows-x64-blue?logo=windows)](../../releases)
+[![Linux](https://img.shields.io/badge/Linux-deb-orange?logo=linux)](../../releases)
 
-- **Visual Timeline**: Waveform visualization, drag-and-drop block editing, and professional ruler with zoom
-- **Smart List View**: Single-click to edit, pro-rata text splitting, and seamless block merging
-- **Dual-Language Detection**: Automatic CJK/Latin ratio detection with independent character length limits
-- **Customizable UI**: Independent font size settings for Interface, List View, and Timeline
-- **Session Restore**: Playhead position and timeline zoom persist in `.sep` projects
-- **Crash Protection**: Auto-save recovery and unsaved changes protection
-- **Performance**: High-speed waveform rendering with NumPy and mpv engine
+---
+
+## Why Sub Editor?
+
+Most subtitle tools force you to work blind — you type text into a table and guess at the timing. Sub Editor is built around a **waveform timeline**, so you can see exactly where speech starts and ends before you place a single block.
+
+- **Tired of** manually counting characters for each subtitle? Sub Editor flags overlong lines automatically, with separate limits for CJK and Latin text.
+- **Tired of** switching between a text editor and a video player to check your work? The subtitle overlay updates in real time as you scrub.
+- **Tired of** losing work when the app crashes? Auto-save runs in the background every minute.
+
+Sub Editor is for translators, video editors, and content creators who need to produce clean, well-timed subtitles — without fighting their tools.
+
+---
+
+## Features
+
+| | |
+|---|---|
+| **Waveform Timeline** | See audio peaks and subtitle blocks side by side. Drag, resize, and snap with precision. |
+| **Live Subtitle Overlay** | Preview subtitles on the video as you edit — no separate preview window needed. |
+| **Smart List View** | Click to edit inline. Pro-rata split (`Enter`) divides both text and duration at the cursor. |
+| **Dual-Language Support** | Automatic CJK / Latin detection with independent character limit warnings per line. |
+| **Pre-Roll Playback** | Plays back slightly before the target point so you hear context — no more replaying from the start. |
+| **Audio-Only Mode** | Extract and play just the audio for tighter timing on music or fast speech. |
+| **Find & Replace** | Regex-capable search across all subtitle text. |
+| **Session Restore** | Playhead position and timeline zoom are saved with the project (`.sep` format). |
+| **Auto-Save & Recovery** | Background auto-save every 60 seconds with crash recovery on next launch. |
+
+---
 
 ## Download & Install
 
-Pre-built binaries for each platform are available on the [Releases](../../releases) page.
+Get the latest release from the **[Releases page](../../releases)**.
 
 ### macOS (Apple Silicon)
 
 1. Download `Sub-Editor-macOS-ARM.dmg`
-2. Open the DMG and drag **Sub Editor** into your Applications folder
-3. On first launch, right-click the app → **Open** (macOS may block unsigned apps)
+2. Open the DMG and drag **Sub Editor** into Applications
+3. First launch: right-click the app → **Open** to bypass Gatekeeper
 
 ### Windows (x64)
 
 1. Download `Sub-Editor-Windows.zip`
-2. Extract the zip and run `Sub Editor.exe` inside the extracted folder
+2. Extract and run `Sub Editor.exe` — no installation required
 
 ### Linux (Ubuntu / Debian)
 
 1. Download `Sub-Editor-Linux.deb`
-2. Install:
+2. Install with:
    ```bash
    sudo apt install ./Sub-Editor-Linux.deb
    ```
 3. Launch from your app menu or run `sub-editor` in terminal
 
-All required libraries (libmpv, ffmpeg, xcb) are bundled — no extra packages needed.
+> All required libraries (libmpv, ffmpeg, xcb) are bundled. No extra packages needed.
+
+---
 
 ## Running from Source
 
-### Prerequisites
+**Prerequisites:** Python 3.10+, [uv](https://docs.astral.sh/uv/), mpv, and FFmpeg
 
-- **Python 3.10+** and [uv](https://docs.astral.sh/uv/)
-- **mpv / libmpv**: required for video playback
-  - macOS: `brew install mpv`
-  - Linux: `sudo apt install libmpv-dev`
-  - Windows: install [mpv](https://mpv.io/) and ensure the DLL is on PATH
-- **FFmpeg**: required for waveform extraction
-  - macOS: `brew install ffmpeg`
-  - Linux: `sudo apt install ffmpeg`
-  - Windows: download from [ffmpeg.org](https://ffmpeg.org/download.html) and add to PATH
+```bash
+# macOS
+brew install mpv ffmpeg
 
-### Setup & Run
+# Linux
+sudo apt install libmpv-dev ffmpeg
+```
 
 ```bash
 git clone https://github.com/shfire616/Subtitle-Editor.git
@@ -60,54 +83,68 @@ cd Subtitle-Editor
 uv run python src/main.py
 ```
 
-uv automatically creates a virtual environment and installs all dependencies from `pyproject.toml`.
+uv handles the virtual environment and all Python dependencies automatically.
+
+---
 
 ## Usage Guide
 
-### Getting Started
+### Opening a File
 
-- **Open a file**: Drag & drop a video file onto the window, or use `File → Open`
-- Matching `.srt` files in the same folder are loaded automatically
+- **Drag & drop** a video or audio file onto the window
+- Or use `File → Open` / `Cmd+O`
+- If a `.srt` file with the same name exists in the same folder, it loads automatically
+
+### Timeline Editing
+
+| Action | How |
+|--------|-----|
+| Move a block | Drag the block body |
+| Resize a block | Drag the left or right edge |
+| Snap edge to playhead | Right-click the block edge |
+| Split at playhead | Press `S` |
+| Add blank block | Press `D` |
+| Zoom | `Ctrl+Scroll` or `Cmd/Ctrl + = / -` |
 
 ### List View Editing
 
 | Action | How |
 |--------|-----|
 | Edit text | Left-click any text cell |
-| Navigate rows | Arrow Keys (playhead follows) |
-| Play/Pause | `Space` (when not editing) |
-| Pro-rata split | `Enter` inside text (splits block at cursor, divides duration proportionally) |
+| Navigate rows | Arrow keys (playhead follows) |
+| Split block at cursor | `Enter` inside text cell (text and duration split proportionally) |
 | Merge with previous | `Backspace` at start of text |
 | Merge with next | `Delete` at end of text |
 
-### Timeline Tools
+### Exporting
 
-- **Right-click snap**: Arctime-style snapping of block edges to mouse position
-- **Drag & resize**: Move blocks or drag edges to adjust timing
-- **Split Mode**: Press `S` to activate split at playhead position
-- **Zoom**: `Ctrl + Scroll` or `Cmd/Ctrl + = / -`
-- **Live preview**: Scrubbing updates subtitle overlay in real time
+- `File → Export SRT` or `Cmd/Ctrl + E` — exports the final `.srt` file
+- `File → Export Text` — plain text, one line per subtitle
 
-### Settings
-
-- **Character Limits**: `Options → Set Character Limits` — independent limits for CJK and Latin text (Len column turns red when exceeded)
-- **Font Sizes**: `Options → Set Font Sizes` — adjust UI, List View, and Timeline independently
-- **Advanced Settings**: `Options → Advanced Settings` — pre-roll timing and playback parameters
+---
 
 ## Hotkeys
 
 | Key | Action |
 |-----|--------|
 | `Space` | Play / Pause |
-| `S` | Toggle Split Mode (Timeline) |
-| `Enter` | Pro-rata Split (editing) |
-| `Backspace` | Merge with Previous (cursor at start) |
-| `Delete` | Merge with Next (cursor at end) |
-| `D` | Add Blank Subtitle at playhead |
-| `Cmd/Ctrl + M` | Merge Selected blocks |
+| `S` | Split at playhead (Timeline) |
+| `D` | Add blank subtitle at playhead |
+| `Enter` | Pro-rata split (inside text cell) |
+| `Backspace` | Merge with previous (cursor at line start) |
+| `Delete` | Merge with next (cursor at line end) |
+| `Cmd/Ctrl + M` | Merge selected blocks |
 | `Cmd/Ctrl + E` | Export SRT |
 | `Cmd/Ctrl + F` | Find & Replace |
+| `Cmd/Ctrl + S` | Save project |
 | `Cmd/Ctrl + Z / Y` | Undo / Redo |
-| `Cmd/Ctrl + = / -` | Zoom Timeline In / Out |
-| `T` | Toggle List View |
-| `K / L` | Nudge Playback Speed (−/+ 0.25×) |
+| `Cmd/Ctrl + A` | Select all |
+| `Cmd/Ctrl + = / -` | Zoom timeline in / out |
+| `T` | Toggle list view |
+| `K / L` | Decrease / increase playback speed |
+
+---
+
+## License
+
+[GNU General Public License v3.0](LICENSE) — free to use, modify, and distribute. Derivative works must remain open source.
