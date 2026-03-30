@@ -9,6 +9,21 @@
 
 ---
 
+## Built by a subtitle editor, for subtitle editors
+
+Sub Editor was born out of frustration. After years of doing subtitle work — manually scrubbing through video, counting characters by eye, and losing sessions to crashes — the tools available still felt like they were designed by engineers who had never actually sat down to subtitle a two-hour film.
+
+So this was built from scratch, by someone who has. Every feature exists because it was genuinely needed. The waveform timeline so you can *see* the speech, not just guess at it. The character limit warnings because CJK and Latin text behave differently and no other tool tracks them separately. The pre-roll so you hear context before each block. The keyboard-first workflow because reaching for the mouse 400 times in a session adds up.
+
+If you've ever:
+- Placed a subtitle and had to rewatch the same 3 seconds five times to get the timing right
+- Manually split a long line and recalculated the duration yourself
+- Lost 20 minutes of work because the app didn't autosave
+
+— this was made for you.
+
+---
+
 ## Why Sub Editor?
 
 Most subtitle tools force you to work blind — you type text into a table and guess at the timing. Sub Editor is built around a **waveform timeline**, so you can see exactly where speech starts and ends before you place a single block.
