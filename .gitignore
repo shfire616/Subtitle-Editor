@@ -20,6 +20,22 @@ dist/
 *.spec
 *.egg-info/
 
+# Local packaging binaries copied from system package managers
+/ffmpeg
+/ffprobe
+/libmpv.dylib
+/mpv-1.dll
+/libmpv.so.1
+
+# Generated icon artifacts
+/icon.iconset/
+/icon_build.iconset/
+/assets/icon.iconset/
+/assets/*.icns
+/assets/icon_v1_blue.ico
+/assets/icon_v1_dark.ico
+/assets/icon_v1_purple.ico
+
 # IDEs & Editors
 .vscode/
 .idea/
@@ -35,6 +51,9 @@ Thumbs.db
 
 # Gemini Context
 .gemini/
+
+# Local agent context
+CLAUDE.md
 
 # Assets cache (if any)
 assets/waveform_cache/
