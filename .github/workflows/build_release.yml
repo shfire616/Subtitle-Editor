@@ -67,12 +67,6 @@ jobs:
         Copy-Item "$($ffmpegBin.FullName)\bin\ffprobe.exe" -Destination "ffprobe.exe"
         if (!(Test-Path "ffmpeg.exe")) { throw "FFmpeg binary not found after extraction" }
 
-    - name: Prepare ffmpeg (macOS)
-      if: startsWith(matrix.os, 'macos')
-      run: |
-        cp $(which ffmpeg) ./ffmpeg
-        cp $(which ffprobe) ./ffprobe
-
     - name: Install libmpv (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
@@ -89,39 +83,11 @@ jobs:
         }
         if (!(Test-Path "mpv-1.dll")) { throw "mpv-1.dll not found in root" }
 
-    - name: Install libmpv (macOS)
-      if: startsWith(matrix.os, 'macos')
-      run: |
-        LIBMPV_PATH=$(brew --prefix mpv)/lib/libmpv.dylib
-        if [ -f "$LIBMPV_PATH" ]; then
-          cp "$LIBMPV_PATH" ./libmpv.dylib
-        else
-          LIBMPV_PATH=$(find /opt/homebrew/lib /usr/local/lib -name "libmpv*.dylib" 2>/dev/null | head -1)
-          cp "$LIBMPV_PATH" ./libmpv.dylib
-        fi
-
     - name: Generate icons (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
         python src/utils/generate_icon.py
-
-    - name: Generate icons (macOS)
-      if: startsWith(matrix.os, 'macos')
-      run: |
-        python src/utils/generate_icon.py
-        mkdir -p icon.iconset
-        sips -z 16 16     assets/icon_v1_blue.png --out icon.iconset/icon_16x16.png
-        sips -z 32 32     assets/icon_v1_blue.png --out icon.iconset/icon_16x16@2x.png
-        sips -z 32 32     assets/icon_v1_blue.png --out icon.iconset/icon_32x32.png
-        sips -z 64 64     assets/icon_v1_blue.png --out icon.iconset/icon_32x32@2x.png
-        sips -z 128 128   assets/icon_v1_blue.png --out icon.iconset/icon_128x128.png
-        sips -z 256 256   assets/icon_v1_blue.png --out icon.iconset/icon_128x128@2x.png
-        sips -z 256 256   assets/icon_v1_blue.png --out icon.iconset/icon_256x256.png
-        sips -z 512 512   assets/icon_v1_blue.png --out icon.iconset/icon_256x256@2x.png
-        sips -z 512 512   assets/icon_v1_blue.png --out icon.iconset/icon_512x512.png
-        sips -z 1024 1024 assets/icon_v1_blue.png --out icon.iconset/icon_512x512@2x.png
-        iconutil -c icns icon.iconset -o assets/icon_v1.icns
 
     - name: Build with PyInstaller (Windows)
       if: matrix.os == 'windows-latest'
@@ -129,24 +95,9 @@ jobs:
       run: |
         pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1_blue.ico" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "mpv-1.dll;." --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." --runtime-hook "src/utils/runtime_hook.py" src/main.py
 
-    - name: Build with PyInstaller (macOS)
+    - name: Build and verify macOS bundle
       if: startsWith(matrix.os, 'macos')
-      run: |
-        pyinstaller --noconfirm --onedir --windowed --name "Sub Editor" --icon "assets/icon_v1.icns" --osx-bundle-id "com.shfire616.sub-editor" --hidden-import "PyQt6" --hidden-import "mpv" --hidden-import "ffmpeg" --add-binary "libmpv.dylib:." --add-binary "ffmpeg:bin" --add-binary "ffprobe:bin" --runtime-hook "src/utils/runtime_hook.py" src/main.py
-
-        APP_NAME="Sub Editor"
-        BUNDLE_DIR="dist/$APP_NAME.app"
-        MACOS_DIR="$BUNDLE_DIR/Contents/MacOS"
-        FRAMEWORKS_DIR="$BUNDLE_DIR/Contents/Frameworks"
-
-        mkdir -p "$FRAMEWORKS_DIR"
-        cp libmpv.dylib "$FRAMEWORKS_DIR/"
-
-        chmod +w "$FRAMEWORKS_DIR/libmpv.dylib"
-        install_name_tool -id "@rpath/libmpv.dylib" "$FRAMEWORKS_DIR/libmpv.dylib"
-        install_name_tool -add_rpath "@executable_path/../Frameworks/" "$MACOS_DIR/$APP_NAME"
-
-        codesign --force --deep --sign - "$BUNDLE_DIR"
+      run: bash scripts/build_macos.sh
 
     - name: Install libmpv (Linux)
       if: matrix.os == 'ubuntu-latest'

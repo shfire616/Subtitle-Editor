@@ -1,0 +1,59 @@
+name: Check macOS bundle
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/check_macos.yml'
+      - '.github/workflows/build_release.yml'
+      - 'scripts/build_macos.sh'
+      - 'scripts/verify_macos.py'
+      - 'src/utils/runtime_hook.py'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install build dependencies
+        run: |
+          brew install mpv ffmpeg
+          python -m pip install -r requirements.txt pyinstaller pillow
+      - name: Build and verify the release app without publishing
+        run: bash scripts/build_macos.sh
+      - name: Launch the frozen app with a clean profile and system PATH
+        shell: python
+        run: |
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          app = Path('dist/Sub Editor.app/Contents').resolve()
+          with tempfile.TemporaryDirectory() as home:
+              env = {'HOME': home, 'CFFIXED_USER_HOME': home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}
+              with subprocess.Popen([app / 'MacOS/Sub Editor'], cwd=home, env=env) as proc:
+                  try:
+                      status = proc.wait(timeout=10)
+                  except subprocess.TimeoutExpired:
+                      # A bootloader error dialog is not a successful launch.
+                      loaded = subprocess.check_output(
+                          ['/usr/sbin/lsof', '-nP', '-p', str(proc.pid), '-Fn'], text=True, timeout=10)
+                      if str(app / 'Frameworks/libmpv.dylib') not in loaded:
+                          raise SystemExit('App did not load its bundled libmpv')
+                      print('Sub Editor started with bundled libmpv')
+                  else:
+                      raise SystemExit(f'Sub Editor exited during startup: {status}')
+                  finally:
+                      if proc.poll() is None:
+                          proc.terminate()
+                          try:
+                              proc.wait(timeout=5)
+                          except subprocess.TimeoutExpired:
+                              proc.kill()
