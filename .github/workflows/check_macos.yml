@@ -8,6 +8,7 @@ on:
       - '.github/workflows/build_release.yml'
       - 'scripts/build_macos.sh'
       - 'scripts/verify_macos.py'
+      - 'scripts/package_macos.sh'
       - 'src/utils/runtime_hook.py'
 
 permissions:
@@ -57,3 +58,5 @@ jobs:
                               proc.wait(timeout=5)
                           except subprocess.TimeoutExpired:
                               proc.kill()
+      - name: Create and verify the disk image
+        run: bash scripts/package_macos.sh Sub-Editor-macOS-ARM.dmg

@@ -38,6 +38,14 @@ jobs:
       with:
         python-version: '3.10'
 
+    - name: Check release version
+      shell: python
+      run: |
+        import os, runpy
+        version = runpy.run_path('src/utils/version.py')['VERSION']
+        if os.environ['GITHUB_REF_NAME'] != 'v' + version:
+            raise SystemExit('Release tag must match the application version')
+
     - name: Install system dependencies (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
@@ -55,6 +63,12 @@ jobs:
         pip install -r requirements.txt
         pip install pyinstaller pillow
 
+    - name: Run subtitle editing regressions
+      if: matrix.os == 'ubuntu-latest'
+      env:
+        QT_QPA_PLATFORM: offscreen
+      run: python -m unittest discover -s tests -v
+
     - name: Prepare ffmpeg (Windows)
       if: matrix.os == 'windows-latest'
       shell: pwsh
@@ -71,8 +85,12 @@ jobs:
       if: matrix.os == 'windows-latest'
       shell: pwsh
       run: |
-        $url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20260120/mpv-dev-x86_64-20260120-git-b7e8fe9.7z"
+        $url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z"
         Invoke-WebRequest -Uri $url -OutFile mpv-dev.7z
+        $expected = "9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5"
+        if ((Get-FileHash mpv-dev.7z -Algorithm SHA256).Hash -ne $expected) {
+          throw "Unexpected libmpv archive digest"
+        }
         7z x mpv-dev.7z -ompv -y
         $dll = Get-ChildItem -Path mpv -Filter "libmpv-*.dll" -Recurse | Select-Object -First 1
         if ($dll) {
@@ -129,11 +147,7 @@ jobs:
     - name: Create DMG (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
-        brew install create-dmg
-        create-dmg --volname "Sub Editor" --volicon "assets/icon_v1.icns" --window-pos 200 120 --window-size 800 400 --icon-size 100 --icon "Sub Editor.app" 200 190 --hide-extension "Sub Editor.app" --app-drop-link 600 185 "${{ matrix.artifact_name }}" "dist/Sub Editor.app" || true
-        if [ ! -f "${{ matrix.artifact_name }}" ]; then
-          hdiutil create -volname "Sub Editor" -srcfolder "dist/Sub Editor.app" -ov -format UDZO "${{ matrix.artifact_name }}"
-        fi
+        bash scripts/package_macos.sh "${{ matrix.artifact_name }}"
 
     - name: Create .deb package (Linux)
       if: matrix.os == 'ubuntu-latest'
@@ -194,6 +208,8 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         files: ${{ matrix.artifact_name }}
+        fail_on_unmatched_files: true
+        body_path: RELEASE_NOTES.md
         draft: false
         prerelease: false
       env:

@@ -1,6 +1,7 @@
 from PyQt6.QtWidgets import QMessageBox
 from PyQt6.QtGui import QAction
 import os
+from utils.version import VERSION
 from ui.dialogs.max_chars_dialog import MaxCharsDialog
 from ui.dialogs.font_settings_dialog import FontSettingsDialog
 from ui.dialogs.advanced_settings_dialog import AdvancedSettingsDialog
@@ -12,7 +13,7 @@ class MenuManager:
         self.recent_menu = None
         self.action_merge_space = None
         # Versions
-        self.VERSION = "1.0.25"
+        self.VERSION = VERSION
         self.COPYRIGHT = "Copyright © 2025 William Tam"
 
     def create_menu_bar(self):

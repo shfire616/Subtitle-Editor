@@ -20,5 +20,15 @@ python -m PyInstaller --noconfirm --onedir --windowed --name 'Sub Editor' \
     --runtime-hook src/utils/runtime_hook.py src/main.py
 
 app='dist/Sub Editor.app'
+# Set Finder's version before signing the outer bundle, leaving nested binaries intact.
+version=$(python -c 'from src.utils.version import VERSION; print(VERSION)')
+plist="$app/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+if plutil -extract CFBundleVersion raw -o - "$plist" >/dev/null 2>&1; then
+    plutil -replace CFBundleVersion -string "$version" "$plist"
+else
+    plutil -insert CFBundleVersion -string "$version" "$plist"
+fi
+codesign --force --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 python scripts/verify_macos.py "$app"

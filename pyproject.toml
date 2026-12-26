@@ -1,6 +1,6 @@
 [project]
 name = "sub-editor"
-version = "0.1.0"
+version = "1.0.27"
 description = "A professional, cross-platform subtitle editor built with Python and PyQt6"
 readme = "README.md"
 requires-python = ">=3.10"
