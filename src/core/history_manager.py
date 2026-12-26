@@ -1,97 +1,69 @@
-import copy
+from core.subtitle_parser import Subtitle
+
 
 class HistoryManager:
+    """Snapshots contain immutable values, never live Qt/model objects."""
     def __init__(self, max_stack=100):
-        self.undo_stack = []
-        self.redo_stack = []
         self.max_stack = max_stack
-        self.current_snapshot = [] # The "Last Known Good" state
-
-    def set_initial_state(self, subtitles):
-        """
-        Call this when loading a new file.
-        """
-        self.current_snapshot = copy.deepcopy(subtitles)
-        self.undo_stack.clear()
-        self.redo_stack.clear()
+        self.clear()
 
     def clear(self):
-        """
-        Completely reset the history state.
-        """
-        self.undo_stack.clear()
-        self.redo_stack.clear()
-        self.current_snapshot = []
+        self.undo_stack = []
+        self.redo_stack = []
+        self.current_snapshot = self.saved_snapshot = ()
+        self.changed_rows = None
 
-    def commit(self, new_subtitles):
-        """
-        Call this AFTER a change is finished (e.g. mouse release).
-        """
-        if self._states_equal(new_subtitles, self.current_snapshot):
-            return  # No-op if nothing changed
-        # Push the PREVIOUS state to undo stack
+    def set_initial_state(self, subtitles):
+        self.clear()
+        self.current_snapshot = self._snapshot(subtitles)
+        self.mark_saved()
+
+    def mark_saved(self):
+        self.saved_snapshot = self.current_snapshot
+
+    @property
+    def dirty(self):
+        return self.current_snapshot != self.saved_snapshot
+
+    def _snapshot(self, rows):
+        previous = self.current_snapshot
+        result = []
+        for i, sub in enumerate(rows):
+            values = (sub.index, sub.start_time, sub.end_time, sub.text)
+            # Share unchanged entries across snapshots instead of deep-copying every object.
+            result.append(previous[i] if i < len(previous) and previous[i] == values else values)
+        return tuple(result)
+
+    def commit(self, subtitles):
+        snapshot = self._snapshot(subtitles)
+        if snapshot == self.current_snapshot:
+            return False
         self.undo_stack.append(self.current_snapshot)
-        
-        # Update current snapshot to the NEW state
-        self.current_snapshot = copy.deepcopy(new_subtitles)
-        
-        # Clear redo because we branched off
-        self.redo_stack.clear()
-        
-        # Limit stack size
         if len(self.undo_stack) > self.max_stack:
             self.undo_stack.pop(0)
-            
-        print(f"History: Commit. Undo steps: {len(self.undo_stack)}")
+        self.current_snapshot = snapshot
+        self.redo_stack.clear()
+        return True
+
+    def _restore(self, source, destination, live):
+        if not source:
+            return None
+        destination.append(self.current_snapshot)
+        self.current_snapshot = snapshot = source.pop()
+        # Keep model identity and avoid rebuilding the scene for text-only changes.
+        if live is not None and len(snapshot) == len(live) and all(
+                (s.index, s.start_time, s.end_time) == row[:3] for s, row in zip(live, snapshot)):
+            self.changed_rows = []
+            for i, (sub, row) in enumerate(zip(live, snapshot)):
+                if sub.text != row[3]:
+                    sub.text = row[3]
+                    self.changed_rows.append(i)
+            return live
+        self.changed_rows = None
+        return [Subtitle(*values) for values in snapshot]
 
     def undo(self, current_live_subtitles):
-        """
-        Returns the state to restore to, or None if empty.
-        """
-        if not self.undo_stack:
-            return None
-            
-        # Push CURRENT live state to Redo
-        # (We use current_live_subtitles because the user might have made uncommitted changes,
-        # or simply because it represents the state we are leaving)
-        # Actually, self.current_snapshot SHOULD match current_live_subtitles if we commit properly.
-        # But to be safe, let's snapshot the 'state being undone'.
-        
-        self.redo_stack.append(self.current_snapshot)
-        
-        # Pop previous state
-        prev_state = self.undo_stack.pop()
-        self.current_snapshot = prev_state
-        
-        print(f"History: Undo. Remaining: {len(self.undo_stack)}")
-        return copy.deepcopy(prev_state) # Return a copy so UI doesn't mutate history directly
+        return self._restore(self.undo_stack, self.redo_stack, current_live_subtitles)
 
-    def redo(self):
-        """
-        Returns the state to restore to.
-        """
-        if not self.redo_stack:
-            return None
-            
-        # Push CURRENT snapshot to Undo
-        self.undo_stack.append(self.current_snapshot)
-        
-        # Pop future state
-        next_state = self.redo_stack.pop()
-        self.current_snapshot = next_state
-        
-        print(f"History: Redo. Remaining: {len(self.redo_stack)}")
-        return copy.deepcopy(next_state)
-
-    @staticmethod
-    def _states_equal(a, b):
-        if len(a) != len(b):
-            return False
-        for sa, sb in zip(a, b):
-            if (
-                sa.start_time != sb.start_time or
-                sa.end_time != sb.end_time or
-                sa.text != sb.text
-            ):
-                return False
-        return True
+    def redo(self, current_live_subtitles=None):
+        return self._restore(self.redo_stack, self.undo_stack, current_live_subtitles)

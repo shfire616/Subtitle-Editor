@@ -1,5 +1,27 @@
-import re
 import json
+import os
+import re
+import tempfile
+from pathlib import Path
+
+
+def atomic_write(path, text, *, replace=True):
+    """Publish only a complete sibling file; never truncate an existing project."""
+    path = Path(path)
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, prefix='.subeditor-',
+                                       mode='w', encoding='utf-8', delete=False)
+    try:
+        with temp:
+            temp.write(text)
+            temp.flush()
+            os.fsync(temp.fileno())
+        if replace:
+            os.replace(temp.name, path)
+        else:
+            os.link(temp.name, path)  # exclusive first save, even if a file just appeared
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
 
 class Subtitle:
     def __init__(self, index, start_time, end_time, text):
@@ -18,16 +40,12 @@ class Subtitle:
     
     @staticmethod
     def from_dict(data):
-        return Subtitle(
-            index=data.get("index", 0),
-            start_time=data.get("start_time", 0.0),
-            end_time=data.get("end_time", 0.0),
-            text=data.get("text", "")
-        )
+        return Subtitle(data['index'], data['start_time'], data['end_time'], data['text'])
+
 
 class SubtitleParser:
     @staticmethod
-    def save_project(file_path, video_path, subtitles, playhead_time=None, timeline_zoom=None):
+    def save_project(file_path, video_path, subtitles, playhead_time=None, timeline_zoom=None, *, replace=True):
         data = {
             "version": "1.1",
             "video_path": video_path,
@@ -37,8 +55,8 @@ class SubtitleParser:
             data["playhead_time"] = playhead_time
         if timeline_zoom is not None:
             data["timeline_zoom"] = timeline_zoom
-        with open(file_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        atomic_write(file_path, json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False),
+                     replace=replace)
 
     @staticmethod
     def load_project(file_path):
@@ -49,7 +67,9 @@ class SubtitleParser:
             data = json.load(f)
             
         video_path = data.get("video_path")
-        subs_data = data.get("subtitles", [])
+        subs_data = data["subtitles"]
+        if not isinstance(subs_data, list) or (video_path is not None and not isinstance(video_path, str)):
+            raise ValueError('Invalid project data')
         subtitles = [Subtitle.from_dict(s) for s in subs_data]
         view_state = {
             "playhead_time": data.get("playhead_time", 0.0),
@@ -62,43 +82,38 @@ class SubtitleParser:
         """
         Parses an SRT file into a list of Subtitle objects.
         """
-        subtitles = []
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, 'r', encoding='utf-8-sig') as f:
             content = f.read().strip()
-            
-        # Split by empty lines
-        blocks = re.split(r'\n\s*\n', content)
-        
-        for block in blocks:
+        if not content:
+            raise ValueError('The SRT file contains no subtitles.')
+        subtitles = []
+        for number, block in enumerate(re.split(r'\n\s*\n', content), 1):
             lines = block.split('\n')
-            if len(lines) >= 3:
-                try:
-                    index = int(lines[0])
-                    # Parse time: 00:00:20,000 --> 00:00:24,400
-                    times = re.findall(r'(\d+:\d+:\d+,\d+)', lines[1])
-                    if len(times) == 2:
-                        start = SubtitleParser.time_to_seconds(times[0])
-                        end = SubtitleParser.time_to_seconds(times[1])
-                        text = "\n".join(lines[2:])
-                        subtitles.append(Subtitle(index, start, end, text))
-                except Exception as e:
-                    print(f"Error parsing block: {e}")
-                    
+            try:
+                index = int(lines[0])
+                left, right = lines[1].split('-->', 1)
+                start = SubtitleParser.time_to_seconds(left)
+                end = SubtitleParser.time_to_seconds(right.split()[0])
+                if start is None or end is None or end <= start:
+                    raise ValueError('invalid time range')
+                subtitles.append(Subtitle(index, start, end, '\n'.join(lines[2:])))
+            except (ValueError, IndexError) as error:
+                raise ValueError(f'Invalid SRT block {number}: {error}') from error
         return subtitles
 
     @staticmethod
     def time_to_seconds(time_str):
-        # 00:00:20,000 -> 20.0
-        hms, ms = time_str.rsplit(',', 1)
-        h, m, s = hms.split(':')
-        return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
+        match = re.fullmatch(r'(\d{1,6}):([0-5]\d):([0-5]\d)[,.](\d{1,3})', time_str.strip())
+        if not match:
+            return None
+        hours, minutes, seconds, ms = match.groups()
+        return int(hours)*3600 + int(minutes)*60 + int(seconds) + int(ms.ljust(3, '0')) / 1000
 
     @staticmethod
     def seconds_to_time(seconds):
-        h = int(seconds // 3600)
-        m = int((seconds % 3600) // 60)
-        s = int(seconds % 60)
-        ms = int((seconds * 1000) % 1000)
+        whole, ms = divmod(max(0, round(seconds * 1000)), 1000)
+        minutes, s = divmod(whole, 60)
+        h, m = divmod(minutes, 60)
         return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
     @staticmethod

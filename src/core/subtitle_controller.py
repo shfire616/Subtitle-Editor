@@ -1,3 +1,4 @@
+from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import QMessageBox
 from ui.widgets.subtitle_item import SubtitleItem
 from core.subtitle_parser import Subtitle
@@ -18,6 +19,7 @@ class SubtitleController:
         
         if changed:
             self.window.timeline.set_subtitles(self.window.subtitles)
+            self.window.list_view.sync_rows(self.window.subtitles)
             self.window.commit_history()
             QMessageBox.information(self.window, "Auto-Format", f"Formatted {count} subtitles.")
         else:
@@ -103,78 +105,79 @@ class SubtitleController:
         self.window.commit_history()
 
     def on_list_merge(self, row):
-        if row > 0:
-            self.window.timeline.scene.blockSignals(True)
-            self.window.timeline.scene.clearSelection()
-            prev_sub = self.window.subtitles[row - 1]
-            curr_sub = self.window.subtitles[row]
-            
-            items_to_select = []
-            for item in self.window.timeline.scene.items():
-                if isinstance(item, SubtitleItem) and item.subtitle in [prev_sub, curr_sub]:
-                    item.setSelected(True)
-                    items_to_select.append(item)
-            self.window.timeline.scene.blockSignals(False)
-            
-            if len(items_to_select) >= 2:
-                self.merge_subtitles()
-                self.window.list_view.selectRow(row - 1)
-                self.window.list_view.setFocus()
+        self.on_list_merge_next(row - 1)
 
     def on_list_merge_next(self, row):
-        if row < len(self.window.subtitles) - 1:
-            self.window.timeline.scene.blockSignals(True)
-            self.window.timeline.scene.clearSelection()
-            curr_sub = self.window.subtitles[row]
-            next_sub = self.window.subtitles[row + 1]
-            
-            items_to_select = []
-            for item in self.window.timeline.scene.items():
-                if isinstance(item, SubtitleItem) and item.subtitle in [curr_sub, next_sub]:
-                    item.setSelected(True)
-                    items_to_select.append(item)
-            self.window.timeline.scene.blockSignals(False)
-            
-            if len(items_to_select) >= 2:
-                self.merge_subtitles()
-                self.window.list_view.selectRow(row)
-                self.window.list_view.setFocus()
+        w = self.window
+        if not 0 <= row < len(w.subtitles) - 1:
+            return
+        first, second = w.subtitles[row:row + 2]
+        first.text += (' ' if w.merge_with_space else '') + second.text
+        first.end_time = max(first.end_time, second.end_time)
+        w.subtitles.pop(row + 1)
+        for i, sub in enumerate(w.subtitles, 1):
+            sub.index = i
+        w.timeline.set_subtitles(w.subtitles)
+        w.list_view.populate(w.subtitles)
+        w.list_view.selectRow(row)
+        w.list_view.setFocus()
+        w.commit_history()
 
     def on_list_time_edited(self, index, type_str, new_seconds):
-        if 0 <= index < len(self.window.subtitles):
-            sub = self.window.subtitles[index]
-            changed = False
-            if type_str == "start" and new_seconds < sub.end_time:
-                sub.start_time = new_seconds; changed = True
-            elif type_str == "end" and new_seconds > sub.start_time:
-                sub.end_time = new_seconds; changed = True
-            
-            if changed:
-                self.window.subtitles.sort(key=lambda s: s.start_time)
-                for i, s in enumerate(self.window.subtitles, 1): s.index = i
-                self.window.timeline.set_subtitles(self.window.subtitles)
-                self.window.commit_history()
+        w = self.window
+        if not 0 <= index < len(w.subtitles):
+            return
+        sub = w.subtitles[index]
+        if type_str == 'start' and 0 <= new_seconds < sub.end_time:
+            sub.start_time = new_seconds
+        elif type_str == 'end' and new_seconds > sub.start_time:
+            sub.end_time = new_seconds
+        else:
+            w.list_view.sync_row(index, sub)
+            w._show_toast('Use HH:MM:SS,mmm with start before end')
+            return
+        w.subtitles.sort(key=lambda s: s.start_time)
+        new_index = w.subtitles.index(sub)
+        for i in range(min(index, new_index), max(index, new_index) + 1):
+            w.subtitles[i].index = i + 1
+            w.list_view.sync_row(i, w.subtitles[i])
+        if new_index != index:
+            w.list_view.select_row_by_index(new_index)
+        item = w.timeline.subtitle_items.get(sub)
+        if item is not None:
+            item.refresh()
+            w.timeline.recompute_overlaps()
+        w.commit_history()
+
+    def refresh_text(self, index):
+        w = self.window
+        sub = w.subtitles[index]
+        w.list_view.sync_row(index, sub)
+        item = w.timeline.subtitle_items.get(sub)
+        if item is not None:
+            item.refresh()
+        if w.selected_sub_item and w.selected_sub_item.subtitle is sub:
+            with QSignalBlocker(w.edit_field):
+                w.edit_field.setText(sub.text)
 
     def on_list_text_edited(self, index, new_text):
         if 0 <= index < len(self.window.subtitles):
             sub = self.window.subtitles[index]
             if sub.text != new_text:
                 sub.text = new_text
-                self.window.list_view.update_len_display(index, new_text)
-                self.window.timeline.update_items_scale()
+                self.refresh_text(index)
                 self.window.commit_history()
-                if self.window.selected_sub_item and self.window.selected_sub_item.subtitle == sub:
-                     self.window.edit_field.setText(new_text)
 
     def on_text_edited(self, text):
-        if self.window.selected_sub_item:
-            self.window.selected_sub_item.subtitle.text = text
-            self.window.selected_sub_item.refresh()
-            try:
-                idx = self.window.subtitles.index(self.window.selected_sub_item.subtitle)
-                item = self.window.list_view.item(idx, 3)
-                if item: 
-                    item.setText(text.replace('\n', ' '))
-                    self.window.list_view.update_len_display(idx, text)
-            except ValueError: pass
-            if self.window.player: self.window.update_preview_subtitle(self.window.player.get_current_time())
+        w = self.window
+        if not w.selected_sub_item:
+            return
+        sub = w.selected_sub_item.subtitle
+        if sub.text == text:
+            return
+        sub.text = text
+        w.selected_sub_item.refresh()
+        w.list_view.sync_row(w.subtitles.index(sub), sub)
+        w.is_dirty = True
+        w.update_window_title()
+        w.update_preview_subtitle(w.player.get_current_time())

@@ -49,7 +49,7 @@ class SearchManager:
             
             if new_text != content:
                 sub.text = new_text
-                self.window.selected_sub_item.refresh()
+                self.window.subtitle_controller.refresh_text(self.window.subtitles.index(sub))
                 self.window.commit_history()
                 self.find_next_subtitle(find, case)
         else:
@@ -73,6 +73,7 @@ class SearchManager:
         
         if changed:
             self.window.timeline.set_subtitles(self.window.subtitles)
+            self.window.list_view.sync_rows(self.window.subtitles)
             self.window.commit_history()
             QMessageBox.information(self.window, "Replace All", f"Replaced {count} occurrences.")
         else:

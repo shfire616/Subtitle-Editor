@@ -41,6 +41,8 @@ class TimelineView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         
         # State
+        self.subtitle_items = {}
+        self._scaled_region = None
         self.waveform_data = None
         self.duration_seconds = 0
         self.zoom_level = 1.0  # 1.0 = Default, higher is zoomed in
@@ -62,13 +64,27 @@ class TimelineView(QGraphicsView):
         Draw the waveform as multiple segmented Paths for performance.
         Chunking prevents the rasterizer from choking on a single 1M+ point path.
         """
+        self.subtitle_items.clear()
+        self._scaled_region = None
+        self.locked_split_item = None
+        self.is_split_mode = self.is_scrubbing = False
         self.scene.clear()
+        self.current_time = 0.0
+        self.time_scrollbar.set_playhead_progress(0.0)
         self.waveform_data = data
         self.duration_seconds = duration
         self.overlap_markers.clear()
         self.playhead_x = 0.0
         self.last_playhead_x = 0.0
         
+        if data is None or not len(data) or duration <= 0:
+            self.waveform_data = None
+            self.duration_seconds = 0
+            self.zoom_level = 1.0
+            self.resetTransform()
+            self.scene.setSceneRect(0, -100, 1, 200)
+            return
+
         # Draw Waveform
         # Using a darker blue fill for better contrast
         pen = QPen(QColor("#4a90e2"))
@@ -174,6 +190,7 @@ class TimelineView(QGraphicsView):
         for sub in subtitles:
             item = SubtitleItem(sub, x_scale, on_change=self.mark_changed)
             self.scene.addItem(item)
+            self.subtitle_items[sub] = item
             
         self.update_items_scale() # Apply initial anti-scale
         self.recompute_overlaps()
@@ -181,10 +198,12 @@ class TimelineView(QGraphicsView):
 
     def clear_subtitles(self):
         """Removes only SubtitleItem objects from the scene."""
-        for item in self.scene.items():
-            if isinstance(item, SubtitleItem):
-                self.scene.removeItem(item)
-    
+        for item in self.subtitle_items.values():
+            self.scene.removeItem(item)
+        self.subtitle_items.clear()
+        self._scaled_region = None
+        self.locked_split_item = None
+
     def clear_overlap_markers(self):
         self.overlap_markers.clear()
     
@@ -222,10 +241,21 @@ class TimelineView(QGraphicsView):
             self.centerOn(target)
     
     def update_items_scale(self):
-        view_scale_x = self.transform().m11()
-        for item in self.scene.items():
-            if isinstance(item, SubtitleItem):
-                item.update_text_scale(view_scale_x)
+        # Only visible blocks need inverse text scaling. A later pan will pick up
+        # newly visible items in drawBackground before the scene paints them.
+        scale = self.transform().m11()
+        rect = self.mapToScene(self.viewport().rect()).boundingRect()
+        if self._scaled_region == (scale, rect):
+            return
+        self._scaled_region = (scale, rect)
+        for item in self.scene.items(rect, Qt.ItemSelectionMode.IntersectsItemBoundingRect):
+            if isinstance(item, SubtitleItem) and item.current_view_scale != scale:
+                item.update_text_scale(scale)
+
+    def drawBackground(self, painter, rect):
+        super().drawBackground(painter, rect)
+        if self.subtitle_items:
+            self.update_items_scale()
 
     def _apply_zoom(self, factor):
         if factor <= 0:
@@ -253,7 +283,7 @@ class TimelineView(QGraphicsView):
         self._apply_zoom(zoom_level)
 
     def _iter_subtitle_items(self):
-        return [i for i in self.scene.items() if isinstance(i, SubtitleItem)]
+        return list(self.subtitle_items.values())
 
     def mark_changed(self):
         self._has_data_change = True
@@ -488,6 +518,7 @@ class TimelineView(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         
         if self.is_scrubbing:
+            self._handle_scrub(event.pos(), final=True)
             self.is_scrubbing = False
         else:
             if self._has_data_change:
@@ -607,7 +638,7 @@ class TimelineView(QGraphicsView):
             painter.drawLine(int(x), -100, int(x), 100)
             painter.restore()
 
-    def _handle_scrub(self, pos):
+    def _handle_scrub(self, pos, final=False):
         scene_pos = self.mapToScene(pos)
         if self.waveform_data is not None and self.duration_seconds > 0:
             pixels_per_sec = len(self.waveform_data) / self.duration_seconds
@@ -619,7 +650,7 @@ class TimelineView(QGraphicsView):
             self.playhead_moved.emit(t)
             
             # Throttle the actual video seek (heavy operation)
-            now = time.time()
-            if now - self.last_seek_time > 0.05: # Limit to ~20 seeks/sec
+            now = time.monotonic()
+            if final or now - self.last_seek_time > 0.05: # Limit to ~20 seeks/sec
                 self.time_seek_request.emit(t)
                 self.last_seek_time = now

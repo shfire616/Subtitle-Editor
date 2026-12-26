@@ -1,11 +1,24 @@
 import os
 import shutil
 import subprocess
-import pickle
 import hashlib
+import tempfile
+import zipfile
+from pathlib import Path
+
+import numpy as np
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from core.audio_processor import AudioProcessor
+
+
+def media_cache_key(path):
+    # Replacing a render in place must invalidate both waveform and audio-only caches.
+    src = Path(path).resolve()
+    info = src.stat()
+    identity = (str(src), info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino)
+    return hashlib.sha256(repr(identity).encode()).hexdigest()[:32]
+
 
 class AudioExtractionWorker(QThread):
     finished = pyqtSignal(int, object, float) # sample_rate, waveform_data, duration
@@ -15,52 +28,33 @@ class AudioExtractionWorker(QThread):
         self.video_path = video_path
 
     def run(self):
-        # We assume 48000Hz.
-        # samples_per_pixel=100 gives approx 480 pixels per second (48000/100).
-        # This provides high detail for precise editing.
-        spp = 100
-        # Optimization: Reduce max_points from 200k to 50k for 4x faster rendering
-        max_points = 50000
-        
-        print(f"Starting waveform extraction: {self.video_path}")
-        
-        # Check cache
-        cache_dir = os.path.join(os.path.dirname(self.video_path), ".subeditor_cache")
-        video_hash = hashlib.md5(self.video_path.encode()).hexdigest()
-        cache_file = os.path.join(cache_dir, f"{video_hash}_{spp}_{max_points}.pkl")
-        
+        spp, max_points = 100, 50000
         try:
-            if os.path.exists(cache_file):
-                print(f"Loading waveform from cache: {cache_file}")
-                with open(cache_file, 'rb') as f:
-                    rate, data, duration = pickle.load(f)
-                print(f"Cache loaded: {len(data)} points, {duration}s")
+            key = media_cache_key(self.video_path)
+        except OSError:
+            self.finished.emit(44100, None, 0.0)
+            return
+        cache = Path(self.video_path).parent / '.subeditor_cache' / f'{key}_{spp}_{max_points}.npz'
+        try:
+            with np.load(cache, allow_pickle=False) as archive:
+                rate, data, duration = int(archive['rate']), archive['data'], float(archive['duration'])
+            if data.ndim == 2 and data.shape[1] == 2 and 0 < len(data) <= max_points and duration > 0:
                 self.finished.emit(rate, data, duration)
                 return
-        except Exception as e:
-            print(f"Cache load failed: {e}")
-
-        try:
-            rate, data, duration = AudioProcessor.extract_waveform(
-                self.video_path,
-                samples_per_pixel=spp,
-                max_points=max_points,
-            )
-            print(f"Extraction finished: {len(data)} points, {duration}s")
-            
-            # Save cache
+        except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            pass
+        rate, data, duration = AudioProcessor.extract_waveform(
+            self.video_path, samples_per_pixel=spp, max_points=max_points)
+        if duration > 0 and len(data):
             try:
-                os.makedirs(cache_dir, exist_ok=True)
-                with open(cache_file, 'wb') as f:
-                    pickle.dump((rate, data, duration), f)
-                print("Waveform cached")
-            except Exception as e:
-                print(f"Cache save failed: {e}")
-                
-            self.finished.emit(rate, data, duration)
-        except Exception as e:
-            print(f"Waveform extraction failed: {e}")
-            self.finished.emit(44100, [], 0.0)
+                cache.parent.mkdir(exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
+                    output = Path(tmp) / 'waveform.npz'
+                    np.savez(output, rate=rate, data=data, duration=duration)
+                    os.replace(output, cache)
+            except OSError as exc:
+                print(f'Waveform cache unavailable: {exc}')
+        self.finished.emit(rate, data, duration)
 
 
 class AudioOnlyExtractionWorker(QThread):
@@ -79,7 +73,6 @@ class AudioOnlyExtractionWorker(QThread):
             self.finished.emit(False, self.output_path, "FFmpeg not found in PATH.")
             return
 
-        os.makedirs(os.path.dirname(self.output_path), exist_ok=True)
         cmd = [
             ffmpeg_bin,
             "-y",
@@ -99,8 +92,14 @@ class AudioOnlyExtractionWorker(QThread):
             self.output_path,
         ]
         try:
-            subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
-            self.finished.emit(True, self.output_path, "")
-        except subprocess.CalledProcessError as e:
-            err = e.stderr.decode("utf-8", errors="replace") if e.stderr else str(e)
-            self.finished.emit(False, self.output_path, err)
+            folder = Path(self.output_path).parent
+            folder.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                cmd[-1] = str(Path(tmp) / 'audio.flac')
+                subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+                os.replace(cmd[-1], self.output_path)
+            self.finished.emit(True, self.output_path, '')
+        except (OSError, subprocess.CalledProcessError) as exc:
+            stderr = getattr(exc, 'stderr', None)
+            message = stderr.decode('utf-8', errors='replace') if stderr else str(exc)
+            self.finished.emit(False, self.output_path, message)

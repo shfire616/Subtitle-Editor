@@ -2,7 +2,7 @@ import time
 from PyQt6.QtWidgets import (QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
                              QStyledItemDelegate, QLineEdit, QApplication)
 from PyQt6.QtGui import QCursor, QColor, QBrush
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QEvent, QSignalBlocker, pyqtSignal
 from core.subtitle_parser import SubtitleParser
 
 class SmartLineEdit(QLineEdit):
@@ -10,10 +10,6 @@ class SmartLineEdit(QLineEdit):
     QLineEdit that handles 'Triple Click' behavior when opened via Double Click.
     Also handles special keys for Splitting (Enter) and Merging (Backspace/Delete).
     """
-    split_needed = pyqtSignal(int)  # Emits cursor position
-    merge_needed = pyqtSignal()     # Emits request to merge with previous
-    merge_next_needed = pyqtSignal() # Emits request to merge with next
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.entry_time = time.time()
@@ -30,47 +26,43 @@ class SmartLineEdit(QLineEdit):
         else:
             super().mousePressEvent(event)
 
-    def keyPressEvent(self, event):
-        # Split on Enter
-        if event.key() == Qt.Key.Key_Return or event.key() == Qt.Key.Key_Enter:
-            self.split_needed.emit(self.cursorPosition())
-            return
-
-        # Merge with previous on Backspace at start
-        if event.key() == Qt.Key.Key_Backspace:
-            if self.cursorPosition() == 0 and not self.hasSelectedText():
-                self.merge_needed.emit()
-                return
-
-        # Merge with next on Delete at end
-        if event.key() == Qt.Key.Key_Delete:
-            if self.cursorPosition() == len(self.text()) and not self.hasSelectedText():
-                self.merge_next_needed.emit()
-                return
-
-        super().keyPressEvent(event)
 
 class SubtitleDelegate(QStyledItemDelegate):
     def createEditor(self, parent, option, index):
         editor = SmartLineEdit(parent)
-        
-        # Connect custom signals to parent view
-        # We assume self.parent() is the SubtitleListWidget
-        if isinstance(self.parent(), SubtitleListWidget):
-            editor.split_needed.connect(
-                lambda pos: self.parent().split_requested.emit(index.row(), pos)
-            )
-            editor.merge_needed.connect(
-                lambda: self.parent().merge_requested.emit(index.row())
-            )
-            editor.merge_next_needed.connect(
-                lambda: self.parent().merge_next_requested.emit(index.row())
-            )
-            
+        editor.row = index.row()
         return editor
 
+    def eventFilter(self, editor, event):
+        if isinstance(editor, SmartLineEdit) and event.type() == QEvent.Type.KeyPress:
+            if event.key() not in (Qt.Key.Key_Enter, Qt.Key.Key_Return,
+                                   Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                return super().eventFilter(editor, event)
+            # Qt cursor positions are UTF-16 offsets, Python slices use code points.
+            position = editor.cursorPosition()
+            text = editor.text()
+            index = len(text.encode('utf-16-le')[:position * 2].decode('utf-16-le', 'ignore'))
+            table = self.parent()
+            key = event.key()
+            if key in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+                signal, args = table.split_requested, (editor.row, index)
+            elif key == Qt.Key.Key_Backspace and index == 0 and not editor.hasSelectedText():
+                signal, args = table.merge_requested, (editor.row,)
+            elif key == Qt.Key.Key_Delete and index == len(text) and not editor.hasSelectedText():
+                signal, args = table.merge_next_requested, (editor.row,)
+            else:
+                return super().eventFilter(editor, event)
+            # Commit the editor before split/merge destroys its table row.
+            self.commitData.emit(editor)
+            self.closeEditor.emit(editor)
+            signal.emit(*args)
+            return True
+        return super().eventFilter(editor, event)
+
     def setEditorData(self, editor, index):
-        text = index.model().data(index, Qt.ItemDataRole.DisplayRole)
+        text = index.data(Qt.ItemDataRole.UserRole)
+        if text is None:
+            text = index.data(Qt.ItemDataRole.DisplayRole)
         editor.setText(text)
         
         # Smart selection logic
@@ -81,6 +73,7 @@ class SubtitleDelegate(QStyledItemDelegate):
         cursor_idx = editor.cursorPositionAt(pos)
         
         if cursor_idx != -1:
+            cursor_idx = min(cursor_idx, len(text))
             # 3. Find word boundaries
             # Simple approach: scan left and right for whitespace
             start = cursor_idx
@@ -243,6 +236,24 @@ class SubtitleListWidget(QTableWidget):
             # Clear color (restore default)
             item.setData(Qt.ItemDataRole.ForegroundRole, None)
 
+    def sync_row(self, row, sub):
+        # Do not emit new itemChanged signals when reflecting model edits back to Qt.
+        with QSignalBlocker(self):
+            self.item(row, 0).setText(str(sub.index))
+            self.item(row, 1).setText(SubtitleParser.seconds_to_time(sub.start_time))
+            self.item(row, 2).setText(SubtitleParser.seconds_to_time(sub.end_time))
+            item = self.item(row, 3)
+            item.setText(sub.text.replace('\n', ' '))
+            item.setData(Qt.ItemDataRole.UserRole, sub.text)
+            self.update_len_display(row, sub.text)
+
+    def sync_rows(self, subtitles):
+        if self.rowCount() != len(subtitles):
+            self.populate(subtitles)
+            return
+        for row, sub in enumerate(subtitles):
+            self.sync_row(row, sub)
+
     def populate(self, subtitles):
         """Refreshes the table with the given list of Subtitle objects."""
         self._is_updating = True
@@ -304,14 +315,10 @@ class SubtitleListWidget(QTableWidget):
 
         if col == 3: # Text
             self.text_edited.emit(row, new_text)
-        elif col == 1: # Start
+        elif col in (1, 2):
             seconds = SubtitleParser.time_to_seconds(new_text)
-            if seconds is not None:
-                self.time_edited.emit(row, "start", seconds)
-        elif col == 2: # End
-            seconds = SubtitleParser.time_to_seconds(new_text)
-            if seconds is not None:
-                self.time_edited.emit(row, "end", seconds)
+            kind = 'start' if col == 1 else 'end'
+            self.time_edited.emit(row, kind, seconds if seconds is not None else -1.0)
 
     def select_row_by_index(self, index):
         """Programmatically select a row without triggering signals loop."""

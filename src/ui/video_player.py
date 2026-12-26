@@ -72,6 +72,7 @@ class VideoPlayer(QWidget):
         self._cached_pos = 0.0
         self._playback_rate = 1.0
         self._duration_ms = 0
+        self._load_generation = 0
         self._last_seek_ms = 0
         self._pre_roll_active = False
         self._pre_roll_target_ms = 0
@@ -183,17 +184,21 @@ class VideoPlayer(QWidget):
             return
         try:
             player = self.player
+            self._load_generation += 1
+            generation = self._load_generation
+            self._last_seek_ms = 0
             player.play(file_path)
             player.pause = True
             player.mute = True
 
             def freeze():
+                if generation != self._load_generation or not player.pause:
+                    return
                 try:
-                    player.command("seek", 0, "absolute", "precise")
-                    self._last_seek_ms = 0
-                    player.mute = False
-                except Exception:
-                    pass
+                    player.command('seek', self._last_seek_ms / 1000, 'absolute', 'exact')
+                except (ValueError, RuntimeError, OSError) as exc:
+                    print(f'Initial seek failed: {exc}')
+                player.mute = False
             QTimer.singleShot(150, freeze)
         except Exception as e:
             QMessageBox.critical(self, "MPV Error", f"Failed to load video: {e}")
@@ -244,13 +249,14 @@ class VideoPlayer(QWidget):
         if not self.player:
             return
         try:
-            ms = int(seconds * 1000)
+            ms = round(seconds * 1000)
             self._last_seek_ms = ms
             player = self.player
             if player:
                 # Use command-based seek with 'exact' precision
                 player.command("seek", ms / 1000.0, "absolute", "exact")
             self._cached_pos = ms / 1000.0
+            self.pos_changed.emit(self._cached_pos)
         except Exception:
             pass
 
@@ -342,13 +348,12 @@ class VideoPlayer(QWidget):
         self._update_overlay_visibility()
 
     def reset(self):
-        """Stops playback and resets state."""
+        """Stops playback and invalidates delayed callbacks from the old file."""
+        self._load_generation += 1
+        self._pre_roll_active = False
         if self.player:
             self.player.pause = True
-            try:
-                self.player.command("seek", 0, "absolute", "precise")
-            except Exception:
-                pass
+            self.player.command('stop')
         self.set_subtitle_text("")
         self._cached_pos = 0.0
         self._last_seek_ms = 0

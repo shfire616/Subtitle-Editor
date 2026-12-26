@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         self.shortcut_manager = ShortcutManager(self)
         self.selected_sub_item = None
         self._last_preview_index = None
+        self.audio_worker = None
         self.current_file_path = None
         self.is_dirty = False
         self.video_path = None
@@ -172,7 +173,7 @@ class MainWindow(QMainWindow):
         self.timeline.time_seek_request.connect(self.player.seek)
         self.timeline.playhead_moved.connect(self.update_preview_subtitle)
         self.timeline.subtitle_clicked.connect(self.on_timeline_subtitle_clicked)
-        self.timeline.data_changed.connect(self.commit_history)
+        self.timeline.data_changed.connect(self.on_timeline_changed)
         self.timeline.edit_request.connect(lambda: self.edit_field.setFocus())
         self.timeline.scene.selectionChanged.connect(self.on_selection_changed)
         self.timeline.subtitle_split_request.connect(self.subtitle_controller.perform_split)
@@ -223,7 +224,7 @@ class MainWindow(QMainWindow):
         
         # Crash recovery
         was_clean_exit = self.settings.value("clean_exit", True, type=bool)
-        if not was_clean_exit:
+        if not was_clean_exit or self.project_controller.recovery_dir.is_dir():
             QTimer.singleShot(500, self.project_controller.check_autosave_recovery)
         self.settings.setValue("clean_exit", False)
 
@@ -233,8 +234,7 @@ class MainWindow(QMainWindow):
     def save_file_as(self): self.project_controller.save_file_as()
     def close_project(self): self.project_controller.close_project()
     def open_recent_file(self, path): 
-        if self.project_controller.confirm_close_project():
-            self.project_controller.handle_file_open(path)
+        self.project_controller.handle_file_open(path)
     def import_srt_dialog(self): self.project_controller.import_srt_dialog()
     def export_final_srt(self): self.project_controller.export_final_srt()
     def export_txt(self): self.project_controller.export_txt()
@@ -322,15 +322,32 @@ class MainWindow(QMainWindow):
         dirty_marker = " *" if self.is_dirty else ""
         self.setWindowTitle(f"Sub Editor - {base}{dirty_marker}")
 
-    def commit_history(self):
-        self.history.commit(self.subtitles)
-        self.is_dirty = True
-        self.update_window_title()
-        if self.player:
-            self._last_preview_index = None
-            self.update_preview_subtitle(self.player.get_current_time())
+    def finish_editing(self):
+        # Ctrl+S and window/menu actions can arrive before delegate focus-out.
+        editor = QApplication.focusWidget()
+        if editor and (editor is self.edit_field or self.list_view.isAncestorOf(editor)):
+            editor.clearFocus()
+        self.commit_history()
 
-    # --- Event Handlers ---
+    def on_timeline_changed(self):
+        self.subtitles.sort(key=lambda row: row.start_time)
+        previous = self.history.current_snapshot
+        for i, sub in enumerate(self.subtitles):
+            sub.index = i + 1
+            if i >= len(previous) or previous[i] != (sub.index, sub.start_time, sub.end_time, sub.text):
+                self.list_view.sync_row(i, sub)
+        self.commit_history()
+
+    def commit_history(self):
+        if self.history.commit(self.subtitles) or self.is_dirty != self.history.dirty:
+            self._update_document_state()
+
+    def _update_document_state(self):
+        self.is_dirty = self.history.dirty
+        self.update_window_title()
+        self._last_preview_index = None
+        self.update_preview_subtitle(self.player.get_current_time())
+
     def closeEvent(self, event):
         if not self.project_controller.confirm_close_project():
             event.ignore()
@@ -342,11 +359,10 @@ class MainWindow(QMainWindow):
         self.settings.setValue("list_view_visible", self.list_view.isVisible())
         self.settings.setValue("clean_exit", True)
         
-        temp_dir = os.path.join(os.path.expanduser("~"), ".subeditor_autosave")
-        autosave_path = os.path.join(temp_dir, "autosave.sep")
-        if os.path.exists(autosave_path):
-            try: os.remove(autosave_path)
-            except Exception: pass
+        self.project_controller.clear_autosave()
+        for worker in self.project_controller.workers:
+            if worker.isRunning():
+                worker.wait()
         super().closeEvent(event)
 
     def dragEnterEvent(self, event):
@@ -356,7 +372,6 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event):
         files = [u.toLocalFile() for u in event.mimeData().urls()]
         if not files: return
-        if not self.project_controller.confirm_close_project(): return
         self.project_controller.handle_file_open(files[0])
     
     def resizeEvent(self, event):
@@ -433,6 +448,9 @@ class MainWindow(QMainWindow):
             except ValueError: pass
 
     def on_waveform_ready(self, rate, data, duration):
+        worker = self.sender()
+        if worker is not None and worker is not getattr(self, 'audio_worker', None):
+            return
         self.timeline.set_waveform_data(rate, data, duration)
         if self.subtitles: self.timeline.set_subtitles(self.subtitles)
         self._apply_pending_timeline_state()
@@ -443,17 +461,16 @@ class MainWindow(QMainWindow):
             
             self.player.seek(target_sub.start_time)
             
-            for item in self.timeline.scene.items():
-                if isinstance(item, SubtitleItem) and item.subtitle == target_sub:
-                    self.timeline.scene.blockSignals(True)
-                    self.timeline.scene.clearSelection()
-                    item.setSelected(True)
-                    self.timeline.scene.blockSignals(False)
-                    self.selected_sub_item = item
-                    self.edit_field.blockSignals(True)
-                    self.edit_field.setText(target_sub.text)
-                    self.edit_field.blockSignals(False)
-                    break
+            item = self.timeline.subtitle_items.get(target_sub)
+            if item is not None:
+                self.timeline.scene.blockSignals(True)
+                self.timeline.scene.clearSelection()
+                item.setSelected(True)
+                self.timeline.scene.blockSignals(False)
+                self.selected_sub_item = item
+                self.edit_field.blockSignals(True)
+                self.edit_field.setText(target_sub.text)
+                self.edit_field.blockSignals(False)
 
     def on_selection_changed(self):
         selected = self.timeline.scene.selectedItems()
@@ -488,20 +505,24 @@ class MainWindow(QMainWindow):
             self.main_splitter.setSizes([self.width() - w, w])
 
     def undo(self):
-        state = self.history.undo(self.subtitles)
-        if state is not None:
-            self.subtitles = state
-            self.timeline.set_subtitles(self.subtitles)
-            self.list_view.populate(self.subtitles)
-            if self.player: self.update_preview_subtitle(self.player.get_current_time())
+        self._restore_history(self.history.undo(self.subtitles))
 
     def redo(self):
-        state = self.history.redo()
-        if state is not None:
-            self.subtitles = state
-            self.timeline.set_subtitles(self.subtitles)
-            self.list_view.populate(self.subtitles)
-            if self.player: self.update_preview_subtitle(self.player.get_current_time())
+        self._restore_history(self.history.redo(self.subtitles))
+
+    def _restore_history(self, state):
+        if state is None:
+            return
+        self.subtitles = state
+        if self.history.changed_rows is None:
+            self.selected_sub_item = None
+            self.edit_field.clear()
+            self.timeline.set_subtitles(state)
+            self.list_view.populate(state)
+        else:
+            for row in self.history.changed_rows:
+                self.subtitle_controller.refresh_text(row)
+        self._update_document_state()
 
     def nudge_speed(self, delta):
         try:
@@ -516,13 +537,13 @@ class MainWindow(QMainWindow):
     def show_find_replace(self): self.search_manager.show_find_replace()
 
     def _capture_view_state(self):
-        return (self.player.get_current_time(), self.timeline.zoom_level)
+        return (self.player.get_current_time(), self._pending_timeline_zoom or self.timeline.zoom_level)
 
     def _apply_pending_timeline_state(self):
         if self._pending_timeline_zoom:
              self.timeline.set_zoom_level(self._pending_timeline_zoom)
              self._pending_timeline_zoom = None
-        if self._pending_playhead_time:
+        if self._pending_playhead_time is not None:
              self.timeline.update_playhead(self._pending_playhead_time)
              self._pending_playhead_time = None
 
