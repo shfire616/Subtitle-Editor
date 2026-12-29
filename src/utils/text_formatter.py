@@ -1,10 +1,12 @@
 import re
 
-CJK_ASCII_RE = re.compile(r'([\u4e00-\u9fff])\s+([a-zA-Z0-9])')
-ASCII_CJK_RE = re.compile(r'([a-zA-Z0-9])\s+([\u4e00-\u9fff])')
+# A line break is part of the subtitle layout, even next to punctuation.
+INLINE_SPACE = r'[^\S\r\n\u2028\u2029]+'
+CJK_ASCII_RE = re.compile(rf'([\u4e00-\u9fff]){INLINE_SPACE}([a-zA-Z0-9])')
+ASCII_CJK_RE = re.compile(rf'([a-zA-Z0-9]){INLINE_SPACE}([\u4e00-\u9fff])')
 FW_PUNCT = r'[\u3000-\u303f\uff00-\uffef]'
-FW_PUNCT_RIGHT_RE = re.compile(rf'({FW_PUNCT})\s+')
-FW_PUNCT_LEFT_RE = re.compile(rf'\s+({FW_PUNCT})')
+FW_PUNCT_RIGHT_RE = re.compile(rf'({FW_PUNCT}){INLINE_SPACE}')
+FW_PUNCT_LEFT_RE = re.compile(rf'{INLINE_SPACE}({FW_PUNCT})')
 
 def auto_format_text(text):
     """

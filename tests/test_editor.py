@@ -173,6 +173,24 @@ class EditorTests(unittest.TestCase):
         path.write_text(Parser.to_srt(self.rows), encoding='utf-8-sig')
         self.assertEqual([s.text for s in Parser.parse_srt(path)], self.texts())
 
+    def test_auto_format_preserves_line_breaks_through_export_and_undo(self):
+        original = ['今晚 8 點 ，\nSee you', '請按 A 鍵\nOK', 'Exit 3\n下一站', '她說\n「等等」']
+        rows = [Subtitle(i, i, i + 1, text) for i, text in enumerate(original, 1)]
+        source = self.folder / 'in.srt'
+        source.write_text(Parser.to_srt(rows), encoding='utf-8')
+        self.assertTrue(self.pc.load_subtitles(source))
+
+        self.w.perform_auto_format()
+        expected = ['今晚8點，\nSee you', '請按A鍵\nOK', 'Exit 3\n下一站', '她說\n「等等」']
+        self.assertEqual(self.texts(), expected)
+        output = self.folder / 'out.srt'
+        with patch.object(QFileDialog, 'getSaveFileName', return_value=(str(output), '')):
+            self.pc.export_final_srt()
+        self.assertEqual([s.text for s in Parser.parse_srt(output)], expected)
+
+        self.w.undo()
+        self.assertEqual(self.texts(), original)
+
     def test_close_project_resets_media_and_waveform(self):
         self.pc.close_project()
         self.assertEqual(self.table.rowCount(), 0)
